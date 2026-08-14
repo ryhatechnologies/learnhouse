@@ -64,6 +64,20 @@ required.
 
 `PaymentOrgConfig.enabled` was left at `False` — see below.
 
+### 2026-08-14 — Brand design tokens
+
+In `apps/web/styles/globals.css`, the `:root` and `.dark` HSL token blocks were
+rebased from the upstream neutral greyscale onto a deep-teal brand palette
+(`#0F5A55` / `#0B3B3C`) with an amber accent (`#F4B942`). Dark mode uses a mint
+primary on near-black teal. Chart colours were moved onto the brand ramp.
+
+Tailwind 4 resolves every colour utility through these tokens, so this single
+change restyles the whole application rather than individual screens. No
+per-screen styling was modified.
+
+Contrast was verified across all 14 foreground/background token pairs in both
+themes: all meet WCAG 2.2 AA, 9 of 14 reach AAA.
+
 ---
 
 ## Features that could not be enabled

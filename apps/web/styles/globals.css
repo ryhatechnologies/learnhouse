@@ -346,31 +346,34 @@
 }
 
 @layer base {
+  /* Brand palette: deep teal #0F5A55 / #0B3B3C with amber accent #F4B942.
+     Every Tailwind colour utility resolves through these, so changing a token
+     here restyles the whole application rather than one screen. */
   :root {
-    --background: 0 0% 100%;
-    --foreground: 0 0% 3.9%;
+    --background: 156 23% 97%;
+    --foreground: 180 49% 10%;
     --card: 0 0% 100%;
-    --card-foreground: 0 0% 3.9%;
+    --card-foreground: 180 49% 10%;
     --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 3.9%;
-    --primary: 0 0% 9%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 0 0% 96.1%;
-    --secondary-foreground: 0 0% 9%;
-    --muted: 0 0% 96.1%;
-    --muted-foreground: 0 0% 45.1%;
-    --accent: 0 0% 96.1%;
-    --accent-foreground: 0 0% 9%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 89.8%;
-    --input: 0 0% 89.8%;
-    --ring: 0 0% 3.9%;
-    --chart-1: 12 76% 61%;
-    --chart-2: 173 58% 39%;
-    --chart-3: 197 37% 24%;
-    --chart-4: 43 74% 66%;
-    --chart-5: 27 87% 67%;
+    --popover-foreground: 180 49% 10%;
+    --primary: 176 71% 21%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 163 37% 93%;
+    --secondary-foreground: 181 69% 14%;
+    --muted: 163 37% 93%;
+    --muted-foreground: 176 31% 28%;
+    --accent: 40 89% 61%;
+    --accent-foreground: 181 69% 14%;
+    --destructive: 12 71% 42%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 169 22% 81%;
+    --input: 169 22% 81%;
+    --ring: 176 71% 21%;
+    --chart-1: 176 71% 21%;
+    --chart-2: 177 70% 30%;
+    --chart-3: 40 89% 61%;
+    --chart-4: 163 37% 70%;
+    --chart-5: 181 69% 14%;
     --radius: 0.5rem;
 
     /* Z-Index Layering System */
@@ -399,26 +402,29 @@
     --z-critical: 400;
     --z-max: 9999;
   }
+  /* Dark theme: mint primary on near-black teal, matching the brandbook's
+     dark-mode ramp. Primary and foreground are deliberately light here so
+     contrast against the dark canvas stays above AA. */
   .dark {
-    --background: 0 0% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 0 0% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 0 0% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 0 0% 9%;
-    --secondary: 0 0% 14.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 0 0% 14.9%;
-    --muted-foreground: 0 0% 63.9%;
-    --accent: 0 0% 14.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
+    --background: 183 60% 7%;
+    --foreground: 156 23% 97%;
+    --card: 180 45% 11%;
+    --card-foreground: 156 23% 97%;
+    --popover: 180 45% 11%;
+    --popover-foreground: 156 23% 97%;
+    --primary: 166 62% 76%;
+    --primary-foreground: 183 60% 7%;
+    --secondary: 177 41% 17%;
+    --secondary-foreground: 156 23% 97%;
+    --muted: 177 41% 17%;
+    --muted-foreground: 166 21% 67%;
+    --accent: 40 89% 61%;
+    --accent-foreground: 183 60% 7%;
+    --destructive: 12 60% 35%;
     --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 14.9%;
-    --input: 0 0% 14.9%;
-    --ring: 0 0% 83.1%;
+    --border: 173 15% 50%;
+    --input: 173 15% 50%;
+    --ring: 166 62% 76%;
     --chart-1: 220 70% 50%;
     --chart-2: 160 60% 45%;
     --chart-3: 30 80% 55%;
