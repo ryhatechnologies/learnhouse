@@ -60,7 +60,10 @@ class TestProvisioningURI:
     def test_contains_issuer_and_account(self):
         uri = build_provisioning_uri(generate_totp_secret(), "learner@example.com")
         assert uri.startswith("otpauth://totp/")
-        assert "issuer=[Brand Name]" in uri
+        # Assert on the percent-encoded issuer. The brand placeholder contains
+        # characters that otpauth escapes, so "[Brand Name]" appears in the URI
+        # as "%5BBrand%20Name%5D".
+        assert "issuer=%5BBrand%20Name%5D" in uri
         assert "learner%40example.com" in uri
 
 
