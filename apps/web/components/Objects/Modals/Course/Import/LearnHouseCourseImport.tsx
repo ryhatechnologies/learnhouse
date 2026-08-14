@@ -38,17 +38,17 @@ interface CourseSelection {
   include: boolean
 }
 
-interface [Brand Name]CourseImportProps {
+interface LearnHouseCourseImportProps {
   orgId: number
   orgslug: string
   closeModal: () => void
 }
 
-function [Brand Name]CourseImport({
+function LearnHouseCourseImport({
   orgId,
   orgslug,
   closeModal,
-}: [Brand Name]CourseImportProps) {
+}: LearnHouseCourseImportProps) {
   const { t } = useTranslation()
   const session = useLHSession() as any
   const access_token = session?.data?.tokens?.access_token
@@ -649,4 +649,4 @@ function [Brand Name]CourseImport({
   )
 }
 
-export default [Brand Name]CourseImport
+export default LearnHouseCourseImport

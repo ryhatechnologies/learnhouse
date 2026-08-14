@@ -108,7 +108,7 @@ function VideoActivity({ activity, course, orgUuid }: VideoActivityProps) {
                     activityUuid: activity.activity_uuid,
                   })
                   return src ? (
-                    <[Brand Name]Player
+                    <LearnHousePlayer
                       key={src}
                       src={src}
                       isHls={isHls}

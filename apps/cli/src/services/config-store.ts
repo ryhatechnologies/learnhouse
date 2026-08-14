@@ -3,10 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { CONFIG_FILENAME, VERSION } from '../constants.js'
 import { isContainerRunning } from './docker.js'
-import type { [Brand Name]ConfigJson, SetupConfig } from '../types.js'
+import type { LearnHouseConfigJson, SetupConfig } from '../types.js'
 
 export function writeConfig(config: SetupConfig): void {
-  const data: [Brand Name]ConfigJson = {
+  const data: LearnHouseConfigJson = {
     version: VERSION,
     deploymentId: config.deploymentId,
     createdAt: new Date().toISOString(),
@@ -28,7 +28,7 @@ export function writeConfig(config: SetupConfig): void {
   )
 }
 
-export function readConfig(dir?: string): [Brand Name]ConfigJson | null {
+export function readConfig(dir?: string): LearnHouseConfigJson | null {
   const configPath = path.join(dir || process.cwd(), CONFIG_FILENAME)
   if (!fs.existsSync(configPath)) return null
   try {
@@ -49,11 +49,11 @@ function isCompleteInstall(dir: string): boolean {
   }
 }
 
-export function listInstallations(): { name: string; dir: string; config: [Brand Name]ConfigJson }[] {
+export function listInstallations(): { name: string; dir: string; config: LearnHouseConfigJson }[] {
   const baseDir = path.join(os.homedir(), '.learnhouse')
   if (!fs.existsSync(baseDir)) return []
 
-  const results: { name: string; dir: string; config: [Brand Name]ConfigJson }[] = []
+  const results: { name: string; dir: string; config: LearnHouseConfigJson }[] = []
   try {
     const entries = fs.readdirSync(baseDir, { withFileTypes: true })
     for (const entry of entries) {

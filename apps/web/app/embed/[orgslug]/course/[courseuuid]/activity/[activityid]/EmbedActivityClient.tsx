@@ -121,7 +121,7 @@ function useContentReady(activityType: string, activitySubType?: string) {
 function EmbedActivityClient({ activityId, courseuuid, orgslug, bgcolor }: EmbedActivityClientProps) {
   const { t } = useTranslation()
   const searchParams = useSearchParams()
-  const show[Brand Name]Logo = searchParams.get('showlearnhouselogo') !== 'false'
+  const showLearnHouseLogo = searchParams.get('showlearnhouselogo') !== 'false'
   const textColor = searchParams.get('textcolor')
 
   const { data: activity, isLoading: activityLoading } = useActivity(activityId)
@@ -190,7 +190,7 @@ function EmbedActivityClient({ activityId, courseuuid, orgslug, bgcolor }: Embed
             {t('embed.visit_activity')}
           </a>
         </div>
-        {show[Brand Name]Logo && <PoweredByBadge activityUrl={getActivityUrl()} />}
+        {showLearnHouseLogo && <PoweredByBadge activityUrl={getActivityUrl()} />}
       </div>
     )
   }
@@ -260,7 +260,7 @@ function EmbedActivityClient({ activityId, courseuuid, orgslug, bgcolor }: Embed
       >
         {renderActivityContent()}
       </div>
-      {show[Brand Name]Logo && ready && <PoweredByBadge activityUrl={getActivityUrl()} />}
+      {showLearnHouseLogo && ready && <PoweredByBadge activityUrl={getActivityUrl()} />}
     </div>
   )
 }

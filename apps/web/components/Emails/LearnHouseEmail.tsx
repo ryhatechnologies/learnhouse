@@ -34,7 +34,7 @@ export interface TransitionCard {
   toColor: string
 }
 
-export interface [Brand Name]EmailProps {
+export interface LearnHouseEmailProps {
   accentColor: string
   heading: string
   subtitle: string
@@ -48,7 +48,7 @@ export interface [Brand Name]EmailProps {
 
 const LOGO_URL = 'https://www.learnhouse.io/learnhouse-dark.svg'
 
-export function [Brand Name]Email({
+export function LearnHouseEmail({
   accentColor,
   heading,
   subtitle,
@@ -57,7 +57,7 @@ export function [Brand Name]Email({
   card,
   transition,
   cta,
-}: [Brand Name]EmailProps) {
+}: LearnHouseEmailProps) {
   return (
     <Html>
       <Head />
@@ -142,4 +142,4 @@ export function [Brand Name]Email({
   )
 }
 
-export default [Brand Name]Email
+export default LearnHouseEmail

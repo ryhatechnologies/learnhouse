@@ -62,7 +62,7 @@ export default function UserAnalyticsDetailPage(props: { params: Promise<PagePar
         transition={{ duration: 0.15 }}
         className="min-w-0 overflow-y-auto overflow-x-hidden px-4 sm:px-10 py-6"
       >
-        {isLoading && <div className="py-24 flex justify-center"><[Brand Name]Spinner /></div>}
+        {isLoading && <div className="py-24 flex justify-center"><LearnHouseSpinner /></div>}
         {isError && <div className="py-24 text-center text-sm text-gray-500">{t('dashboard.users.analytics.failed_load')}</div>}
         {data && !isLoading && <UserDossier dossier={data} />}
       </motion.div>

@@ -49,7 +49,7 @@ export interface ThumbnailsConfig {
   rows: number
 }
 
-interface [Brand Name]PlayerProps {
+interface LearnHousePlayerProps {
   src: string
   /** When true, `src` is an HLS master playlist (.m3u8). */
   isHls?: boolean
@@ -74,7 +74,7 @@ const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
  * Video.js and its plugins are imported dynamically inside an effect so nothing
  * touches `window`/`document` during SSR.
  */
-const [Brand Name]Player: React.FC<[Brand Name]PlayerProps> = ({
+const LearnHousePlayer: React.FC<LearnHousePlayerProps> = ({
   src,
   isHls = false,
   fallbackSrc,
@@ -347,4 +347,4 @@ const [Brand Name]Player: React.FC<[Brand Name]PlayerProps> = ({
   )
 }
 
-export default [Brand Name]Player
+export default LearnHousePlayer

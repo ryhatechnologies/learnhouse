@@ -323,7 +323,7 @@ function ManageUsers(props: ManageUsersProps) {
           <>
           {isPageTransitioning && (
             <div className="absolute inset-0 bg-white/60 z-10 flex items-center justify-center rounded-lg">
-              <[Brand Name]Spinner size={24} />
+              <LearnHouseSpinner size={24} />
             </div>
           )}
           {orgUsers.map((user: any) => {

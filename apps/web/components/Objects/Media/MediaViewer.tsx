@@ -11,7 +11,7 @@ import { safeExternalUrl } from '@components/Dashboard/Library/resourceLink'
 import InlineAudioPlayer from '@components/Objects/Media/InlineAudioPlayer'
 
 // video.js touches window on import; keep it out of the server bundle.
-const [Brand Name]Player = dynamic(
+const LearnHousePlayer = dynamic(
   () => import('@components/Objects/Activities/Video/LearnHousePlayer'),
   { ssr: false }
 )
@@ -148,7 +148,7 @@ export default function MediaViewer({
   if (kind === 'video') {
     return (
       <div className={`w-full ${maxHeightClass} bg-black rounded-xl overflow-hidden`}>
-        <[Brand Name]Player src={fileUrl} />
+        <LearnHousePlayer src={fileUrl} />
       </div>
     )
   }

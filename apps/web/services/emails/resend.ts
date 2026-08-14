@@ -43,7 +43,7 @@ export interface SendResult {
 export async function send(
   to: string | string[],
   subject: string,
-  props: [Brand Name]EmailProps,
+  props: LearnHouseEmailProps,
   from: string = DEFAULT_FROM,
 ): Promise<SendResult> {
   // SaaS-only: transactional email never sends on OSS/self-hosted, even if a
@@ -61,7 +61,7 @@ export async function send(
       from,
       to: Array.isArray(to) ? to : [to],
       subject,
-      react: React.createElement([Brand Name]Email, props),
+      react: React.createElement(LearnHouseEmail, props),
     })
     if (error) {
       console.error('[email] Resend error:', error)

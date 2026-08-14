@@ -23,7 +23,7 @@ export default function UsersComparisonTable({ userIds, days = 365, onOpenUser }
   const P = 'dashboard.users.analytics.comparison'
 
   if (isLoading) {
-    return <div className="py-16 flex justify-center"><[Brand Name]Spinner /></div>
+    return <div className="py-16 flex justify-center"><LearnHouseSpinner /></div>
   }
 
   return (

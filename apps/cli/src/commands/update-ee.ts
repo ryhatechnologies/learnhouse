@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import * as p from '../utils/prompt.js'
 import pc from 'picocolors'
-import type { [Brand Name]ConfigJson } from '../types.js'
+import type { LearnHouseConfigJson } from '../types.js'
 import { dockerComposeExec } from '../services/docker.js'
 
 // Shared upgrade helpers used by BOTH the Community and Enterprise update paths:
@@ -58,7 +58,7 @@ const PG_CLIENT_IMAGE = 'postgres:17'
 
 /** pg_dump the DB to ./backups before any change. Works for in-container and
  *  external databases (dialed via a client sharing the app's network). */
-export function backupDatabase(config: [Brand Name]ConfigJson, layout: EditionLayout, ui: UpdateLog): string {
+export function backupDatabase(config: LearnHouseConfigJson, layout: EditionLayout, ui: UpdateLog): string {
   const dir = config.installDir
   const backupsDir = path.join(dir, 'backups')
   fs.mkdirSync(backupsDir, { recursive: true })
@@ -197,7 +197,7 @@ export interface EeUpdateOptions {
   interactive: boolean
 }
 
-export async function updateEnterprise(config: [Brand Name]ConfigJson, options: EeUpdateOptions): Promise<void> {
+export async function updateEnterprise(config: LearnHouseConfigJson, options: EeUpdateOptions): Promise<void> {
   const dir = config.installDir
   const ui: UpdateLog = {
     log: (m) => (options.interactive ? p.log.info(m) : console.log(m)),

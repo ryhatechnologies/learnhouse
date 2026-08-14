@@ -69,7 +69,7 @@ export interface SetupConfig {
   unsplashAccessKey?: string
 }
 
-export interface [Brand Name]ConfigJson {
+export interface LearnHouseConfigJson {
   version: string
   deploymentId: string
   createdAt: string
