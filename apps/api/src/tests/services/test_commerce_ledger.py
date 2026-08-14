@@ -246,6 +246,97 @@ class TestSale:
         assert await _sum_all_entries(db, org.id) == 0
 
 
+class TestEnrolmentGrant:
+    """
+    The point of a purchase. An earlier version posted the ledger and flipped the
+    order to PAID but never created the Trail records, so a customer could be
+    charged and receive nothing.
+    """
+
+    async def test_paying_grants_enrolment(
+        self, db, org, admin_user, regular_user, course
+    ):
+        from src.db.trail_runs import TrailRun
+
+        await _make_creator(db, org, admin_user.id, course)
+        order = await _make_order(db, org, regular_user.id, course.id)
+
+        before = (
+            await db.execute(
+                select(TrailRun).where(
+                    TrailRun.user_id == regular_user.id,
+                    TrailRun.course_id == course.id,
+                )
+            )
+        ).scalars().all()
+        assert len(before) == 0
+
+        await mark_order_paid(order=order, db_session=db)
+
+        after = (
+            await db.execute(
+                select(TrailRun).where(
+                    TrailRun.user_id == regular_user.id,
+                    TrailRun.course_id == course.id,
+                    TrailRun.org_id == org.id,
+                )
+            )
+        ).scalars().all()
+        assert len(after) == 1
+
+    async def test_replayed_webhook_does_not_duplicate_enrolment(
+        self, db, org, admin_user, regular_user, course
+    ):
+        from src.db.trail_runs import TrailRun
+
+        await _make_creator(db, org, admin_user.id, course)
+        order = await _make_order(db, org, regular_user.id, course.id)
+
+        await mark_order_paid(order=order, db_session=db)
+        await mark_order_paid(order=order, db_session=db)
+
+        runs = (
+            await db.execute(
+                select(TrailRun).where(
+                    TrailRun.user_id == regular_user.id,
+                    TrailRun.course_id == course.id,
+                )
+            )
+        ).scalars().all()
+        assert len(runs) == 1
+
+    async def test_enrolment_reuses_an_existing_trail(
+        self, db, org, admin_user, regular_user, course
+    ):
+        """A user with an existing trail in the org must not get a second one."""
+        from src.db.trails import Trail
+
+        await _make_creator(db, org, admin_user.id, course)
+        db.add(
+            Trail(
+                org_id=org.id,
+                user_id=regular_user.id,
+                trail_uuid="trail_preexisting",
+                creation_date=str(datetime.utcnow()),
+                update_date=str(datetime.utcnow()),
+            )
+        )
+        await db.commit()
+
+        order = await _make_order(db, org, regular_user.id, course.id)
+        await mark_order_paid(order=order, db_session=db)
+
+        trails = (
+            await db.execute(
+                select(Trail).where(
+                    Trail.org_id == org.id, Trail.user_id == regular_user.id
+                )
+            )
+        ).scalars().all()
+        assert len(trails) == 1
+        assert trails[0].trail_uuid == "trail_preexisting"
+
+
 class TestRefund:
     async def test_full_refund_reverses_everything(
         self, db, org, admin_user, regular_user, course

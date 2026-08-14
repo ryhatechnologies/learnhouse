@@ -433,6 +433,15 @@ async def mark_order_paid(
         )
     db_session.add(order)
 
+    # The actual point of the purchase. Without this the customer is charged and
+    # receives nothing.
+    await _grant_enrolment(
+        org_id=order.org_id,
+        user_id=order.user_id,
+        course_id=order.course_id,
+        db_session=db_session,
+    )
+
     if event is not None:
         event.processed = True
         event.processed_at = datetime.utcnow()
@@ -443,6 +452,72 @@ async def mark_order_paid(
     await db_session.commit()
     await db_session.refresh(order)
     return order
+
+
+async def _grant_enrolment(
+    *, org_id: int, user_id: int, course_id: int, db_session: AsyncSession
+) -> None:
+    """
+    Create the Trail/TrailRun records that constitute access to a course.
+
+    Deliberately does not call `trail.add_course_to_trail`: that function takes a
+    `Request` and performs an RBAC access check against the calling user. Neither
+    is available or appropriate here. This runs from webhook handling where there
+    is no user request, and the *payment* is the authorisation — requiring prior
+    read access would refuse to enrol the very person who just paid.
+
+    Idempotent. A Trail is created if the user has none in this organisation, and
+    a TrailRun is only added when one does not already exist, so a replayed
+    webhook cannot produce duplicate runs. (TrailRun also carries a unique
+    constraint on (trail, course, user), which closes the concurrent-insert
+    window.)
+
+    Does not commit: the caller commits this together with the order status
+    change and the ledger posting, so access and money always agree.
+    """
+    from src.db.trail_runs import TrailRun
+    from src.db.trails import Trail
+
+    trail = (
+        await db_session.execute(
+            select(Trail).where(Trail.org_id == org_id, Trail.user_id == user_id)
+        )
+    ).scalars().first()
+
+    if trail is None:
+        trail = Trail(
+            org_id=org_id,
+            user_id=user_id,
+            trail_uuid=f"trail_{uuid4()}",
+            creation_date=str(datetime.utcnow()),
+            update_date=str(datetime.utcnow()),
+        )
+        db_session.add(trail)
+        await db_session.flush()
+
+    existing_run = (
+        await db_session.execute(
+            select(TrailRun).where(
+                TrailRun.trail_id == trail.id,
+                TrailRun.course_id == course_id,
+                TrailRun.user_id == user_id,
+            )
+        )
+    ).scalars().first()
+    if existing_run is not None:
+        return
+
+    db_session.add(
+        TrailRun(
+            trail_id=trail.id if trail.id is not None else 0,
+            course_id=course_id,
+            org_id=org_id,
+            user_id=user_id,
+            creation_date=str(datetime.utcnow()),
+            update_date=str(datetime.utcnow()),
+        )
+    )
+    await db_session.flush()
 
 
 async def _next_invoice_number(*, org_id: int, db_session: AsyncSession) -> str:
