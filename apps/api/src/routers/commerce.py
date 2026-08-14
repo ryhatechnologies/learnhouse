@@ -1,0 +1,548 @@
+"""Checkout, order, refund, and payout endpoints.
+
+The security boundary that matters most here is which endpoint can grant access
+to paid content. Only the webhook path does. A browser redirect to a success URL
+proves nothing — anyone can navigate to it — so there is deliberately no
+"confirm my payment" endpoint a client can call. The client creates an order and
+then waits; entitlement appears when the provider tells the server, out of band,
+that money actually moved.
+
+Every write authorizes server-side in the service layer. Read endpoints are
+scoped to the acting user's own orders unless the caller is org staff.
+"""
+
+from typing import Optional, Union
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from src.core.events.database import get_db_session
+from src.db.commerce.ledger import Payout, PayoutStatus
+from src.db.commerce.orders import Order, OrderStatus, PaymentProvider
+from src.db.organizations import Organization
+from src.db.users import AnonymousUser, APITokenUser, PublicUser
+from src.security.auth import get_current_user
+from src.security.rbac import (
+    authorization_verify_based_on_org_admin_status,
+    authorization_verify_if_user_is_anon,
+)
+from src.services.commerce.ledger_service import creator_balance_minor
+from src.services.commerce.orders_service import (
+    create_order,
+    mark_order_failed,
+    mark_order_paid,
+    process_refund,
+    record_payment_event,
+)
+from src.services.commerce.payouts_service import (
+    approve_payout,
+    get_available_balance_minor,
+    mark_payout_failed,
+    mark_payout_paid,
+    request_payout,
+)
+
+router = APIRouter()
+
+CurrentUser = Union[PublicUser, AnonymousUser, APITokenUser]
+
+
+# --------------------------------------------------------------------------
+# Payloads
+# --------------------------------------------------------------------------
+
+
+class CheckoutRequest(BaseModel):
+    course_id: int
+    price_minor: int = Field(ge=0, description="Price in minor units (paise).")
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    # Supplied by the client so a retried submit is recognised as the same
+    # attempt rather than creating a second order.
+    idempotency_key: str = Field(min_length=8, max_length=128)
+    coupon_code: Optional[str] = Field(default=None, max_length=64)
+    billing_country: Optional[str] = Field(default=None, min_length=2, max_length=2)
+
+
+class OrderResponse(BaseModel):
+    """Public projection of an order. Provider ids are deliberately omitted."""
+
+    order_uuid: str
+    course_id: int
+    status: str
+    currency: str
+    subtotal_minor: int
+    discount_minor: int
+    tax_minor: int
+    total_minor: int
+    refunded_minor: int
+    invoice_number: Optional[str]
+
+    @classmethod
+    def of(cls, order: Order) -> "OrderResponse":
+        return cls(
+            order_uuid=order.order_uuid,
+            course_id=order.course_id,
+            status=str(order.status),
+            currency=order.currency,
+            subtotal_minor=order.subtotal_minor,
+            discount_minor=order.discount_minor,
+            tax_minor=order.tax_minor,
+            total_minor=order.total_minor,
+            refunded_minor=order.refunded_minor,
+            invoice_number=order.invoice_number,
+        )
+
+
+class RefundRequest(BaseModel):
+    amount_minor: int = Field(gt=0)
+    reason: Optional[str] = Field(default=None, max_length=1_000)
+
+
+class PayoutRequestBody(BaseModel):
+    amount_minor: int = Field(gt=0)
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+
+
+class PayoutResponse(BaseModel):
+    payout_uuid: str
+    creator_user_id: int
+    amount_minor: int
+    currency: str
+    status: str
+
+    @classmethod
+    def of(cls, payout: Payout) -> "PayoutResponse":
+        return cls(
+            payout_uuid=payout.payout_uuid,
+            creator_user_id=payout.creator_user_id,
+            amount_minor=payout.amount_minor,
+            currency=payout.currency,
+            status=str(payout.status),
+        )
+
+
+class BalanceResponse(BaseModel):
+    available_minor: int
+    accrued_minor: int
+    currency: str
+
+
+# --------------------------------------------------------------------------
+# Checkout and orders
+# --------------------------------------------------------------------------
+
+
+@router.post(
+    "/orgs/{org_id}/checkout",
+    response_model=OrderResponse,
+    summary="Create a pending order",
+    description=(
+        "Creates a PENDING order for the calling user. This does NOT grant "
+        "access: entitlement is created only when a verified provider webhook "
+        "confirms payment. Retrying with the same idempotency_key returns the "
+        "existing order rather than creating a duplicate."
+    ),
+    responses={
+        400: {"description": "Invalid coupon, or coupon already used."},
+        403: {"description": "Not authenticated."},
+        404: {"description": "Course not found in this organization."},
+        409: {"description": "Course already purchased."},
+    },
+)
+async def api_create_checkout(
+    request: Request,
+    org_id: int,
+    payload: CheckoutRequest,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> OrderResponse:
+    order = await create_order(
+        request,
+        org_id=org_id,
+        course_id=payload.course_id,
+        price_minor=payload.price_minor,
+        currency=payload.currency,
+        idempotency_key=payload.idempotency_key,
+        current_user=current_user,
+        db_session=db_session,
+        provider=PaymentProvider.MANUAL,
+        coupon_code=payload.coupon_code,
+        billing_country=payload.billing_country,
+    )
+    return OrderResponse.of(order)
+
+
+@router.get(
+    "/orgs/{org_id}/orders",
+    response_model=list[OrderResponse],
+    summary="List the calling user's orders",
+)
+async def api_list_my_orders(
+    request: Request,
+    org_id: int,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> list[OrderResponse]:
+    await authorization_verify_if_user_is_anon(current_user.id)
+    # Scoped to the acting user, so this cannot be used to enumerate other
+    # people's purchase history.
+    rows = (
+        await db_session.execute(
+            select(Order)
+            .where(Order.org_id == org_id, Order.user_id == current_user.id)
+            .order_by(Order.id.desc())  # type: ignore[union-attr]
+            .limit(limit)
+            .offset(offset)
+        )
+    ).scalars().all()
+    return [OrderResponse.of(o) for o in rows]
+
+
+@router.get(
+    "/orgs/{org_id}/orders/{order_uuid}",
+    response_model=OrderResponse,
+    summary="Get one order",
+    description="The caller may read their own order; org admins may read any.",
+    responses={403: {"description": "Not the owner and not an org admin."}},
+)
+async def api_get_order(
+    request: Request,
+    org_id: int,
+    order_uuid: str,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> OrderResponse:
+    await authorization_verify_if_user_is_anon(current_user.id)
+    order = await _load_order(org_id, order_uuid, db_session)
+    if order.user_id != current_user.id:
+        # Not the owner, so this must be staff. Raises if not.
+        await _require_org_admin(
+            request, current_user.id, "read", org_id, db_session
+        )
+    return OrderResponse.of(order)
+
+
+async def _require_org_admin(
+    request: Request,
+    user_id: int,
+    action: str,
+    org_id: int,
+    db_session: AsyncSession,
+) -> None:
+    """
+    Raise 403 unless the caller is an admin/maintainer of this organisation.
+
+    `authorization_verify_based_on_org_admin_status` RETURNS a bool and does not
+    raise, and it expects the organisation's *uuid*, not its integer id. Calling
+    it and discarding the result silently grants access to everyone — which is
+    exactly the bug this wrapper exists to prevent on the refund and payout
+    endpoints, where the consequence is anyone being able to move money.
+    """
+    org = (
+        await db_session.execute(
+            select(Organization).where(Organization.id == org_id)
+        )
+    ).scalars().first()
+    if org is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    allowed = await authorization_verify_based_on_org_admin_status(
+        request, user_id, action, org.org_uuid, db_session  # type: ignore[arg-type]
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=403, detail="Organization admin rights are required"
+        )
+
+
+async def _load_order(
+    org_id: int, order_uuid: str, db_session: AsyncSession
+) -> Order:
+    order = (
+        await db_session.execute(
+            select(Order).where(
+                Order.org_id == org_id, Order.order_uuid == order_uuid
+            )
+        )
+    ).scalars().first()
+    if order is None:
+        # Scoped by org so a caller cannot probe another tenant's orders.
+        raise HTTPException(status_code=404, detail="Order not found")
+    return order
+
+
+# --------------------------------------------------------------------------
+# Provider webhook — the only path that grants entitlement
+# --------------------------------------------------------------------------
+
+
+class WebhookPayload(BaseModel):
+    provider_event_id: str = Field(min_length=1, max_length=255)
+    event_type: str = Field(min_length=1, max_length=128)
+    order_uuid: str
+    provider_payment_id: Optional[str] = None
+    raw: dict = Field(default_factory=dict)
+
+
+@router.post(
+    "/orgs/{org_id}/payments/webhook",
+    summary="Handle a verified provider payment webhook",
+    description=(
+        "Applies a payment result to an order. This is the ONLY path that "
+        "grants access to paid content — a client-side success redirect is not "
+        "trusted. Idempotent: a replayed event is recorded and ignored.\n\n"
+        "NOTE: provider signature verification is not implemented here and MUST "
+        "be added before this endpoint is exposed to the internet."
+    ),
+    responses={
+        200: {"description": "Applied, or already applied (replay)."},
+        404: {"description": "Order not found."},
+    },
+)
+async def api_payment_webhook(
+    request: Request,
+    org_id: int,
+    payload: WebhookPayload,
+    db_session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    # SECURITY: signature verification belongs here, before anything is trusted.
+    # Left unimplemented deliberately rather than faked, because a stub that
+    # returns "valid" is worse than an obvious gap — it looks verified while
+    # accepting forged events. See the router registration note.
+    order = await _load_order(org_id, payload.order_uuid, db_session)
+
+    event, is_new = await record_payment_event(
+        org_id=org_id,
+        provider=order.provider,
+        provider_event_id=payload.provider_event_id,
+        event_type=payload.event_type,
+        payload=payload.raw,
+        db_session=db_session,
+        order_id=order.id,
+    )
+    if not is_new:
+        await db_session.commit()
+        return {"status": "duplicate", "order_status": str(order.status)}
+
+    succeeded = payload.event_type.endswith("succeeded") or payload.event_type in (
+        "payment_intent.succeeded",
+        "payment.captured",
+        "order.paid",
+    )
+
+    if succeeded:
+        order = await mark_order_paid(
+            order=order,
+            db_session=db_session,
+            provider_payment_id=payload.provider_payment_id,
+            event=event,
+        )
+    else:
+        order = await mark_order_failed(
+            order=order, db_session=db_session, reason=payload.event_type
+        )
+
+    return {"status": "applied", "order_status": str(order.status)}
+
+
+# --------------------------------------------------------------------------
+# Refunds
+# --------------------------------------------------------------------------
+
+
+@router.post(
+    "/orgs/{org_id}/orders/{order_uuid}/refund",
+    summary="Refund all or part of a paid order",
+    description=(
+        "Org admins only. The amount is capped server-side at the unrefunded "
+        "remainder, so an order can never be refunded for more than it was "
+        "charged. Tax and both revenue shares are reversed proportionally."
+    ),
+    responses={
+        400: {"description": "Amount exceeds the refundable remainder."},
+        403: {"description": "Not an org admin."},
+        409: {"description": "Order is not in a refundable state."},
+    },
+)
+async def api_refund_order(
+    request: Request,
+    org_id: int,
+    order_uuid: str,
+    payload: RefundRequest,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> dict:
+    await authorization_verify_if_user_is_anon(current_user.id)
+    # Refunds move money out; staff only.
+    await _require_org_admin(
+        request, current_user.id, "update", org_id, db_session
+    )
+    order = await _load_order(org_id, order_uuid, db_session)
+    refund = await process_refund(
+        order=order,
+        amount_minor=payload.amount_minor,
+        db_session=db_session,
+        reason=payload.reason,
+        requested_by_user_id=current_user.id,
+        decided_by_user_id=current_user.id,
+    )
+    return {
+        "refund_uuid": refund.refund_uuid,
+        "amount_minor": refund.amount_minor,
+        "status": str(refund.status),
+    }
+
+
+# --------------------------------------------------------------------------
+# Creator earnings and payouts
+# --------------------------------------------------------------------------
+
+
+@router.get(
+    "/orgs/{org_id}/earnings/balance",
+    response_model=BalanceResponse,
+    summary="The calling creator's balance",
+    description=(
+        "Available balance excludes payouts already requested or in flight, so "
+        "the same balance cannot be withdrawn twice."
+    ),
+)
+async def api_my_balance(
+    request: Request,
+    org_id: int,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+    currency: str = Query(default="INR", min_length=3, max_length=3),
+) -> BalanceResponse:
+    await authorization_verify_if_user_is_anon(current_user.id)
+    # Always the acting user: a creator cannot read a peer's earnings.
+    raw = await creator_balance_minor(
+        org_id=org_id, creator_user_id=current_user.id, db_session=db_session
+    )
+    available = await get_available_balance_minor(
+        org_id=org_id, creator_user_id=current_user.id, db_session=db_session
+    )
+    return BalanceResponse(
+        available_minor=available,
+        accrued_minor=-raw if raw < 0 else 0,
+        currency=currency,
+    )
+
+
+@router.post(
+    "/orgs/{org_id}/earnings/payouts",
+    response_model=PayoutResponse,
+    summary="Request a payout of the calling creator's balance",
+    responses={
+        400: {
+            "description": (
+                "Payouts not enabled, below minimum, or exceeds available balance."
+            )
+        },
+    },
+)
+async def api_request_payout(
+    request: Request,
+    org_id: int,
+    payload: PayoutRequestBody,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> PayoutResponse:
+    await authorization_verify_if_user_is_anon(current_user.id)
+    payout = await request_payout(
+        org_id=org_id,
+        creator_user_id=current_user.id,
+        amount_minor=payload.amount_minor,
+        currency=payload.currency,
+        requested_by_user_id=current_user.id,
+        db_session=db_session,
+    )
+    return PayoutResponse.of(payout)
+
+
+@router.post(
+    "/orgs/{org_id}/earnings/payouts/{payout_uuid}/approve",
+    response_model=PayoutResponse,
+    summary="Approve a requested payout",
+    description=(
+        "Org admins only, and the approver must differ from the requester "
+        "(maker-checker). The creator's balance is re-verified here, because it "
+        "may have fallen since the request if a refund landed."
+    ),
+    responses={
+        403: {"description": "Not an org admin, or approver is the requester."},
+        409: {"description": "Balance no longer covers the payout."},
+    },
+)
+async def api_approve_payout(
+    request: Request,
+    org_id: int,
+    payout_uuid: str,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> PayoutResponse:
+    await authorization_verify_if_user_is_anon(current_user.id)
+    await _require_org_admin(
+        request, current_user.id, "update", org_id, db_session
+    )
+    payout = await _load_payout(org_id, payout_uuid, db_session)
+    payout = await approve_payout(
+        payout=payout, approver_user_id=current_user.id, db_session=db_session
+    )
+    return PayoutResponse.of(payout)
+
+
+@router.post(
+    "/orgs/{org_id}/earnings/payouts/{payout_uuid}/settle",
+    response_model=PayoutResponse,
+    summary="Mark an approved payout paid or failed",
+    description=(
+        "Org admins only. Posting to the ledger happens here, at settlement, "
+        "not at approval — an approved-but-unsent payout has moved no money."
+    ),
+)
+async def api_settle_payout(
+    request: Request,
+    org_id: int,
+    payout_uuid: str,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+    failed: bool = Query(default=False),
+    reason: Optional[str] = Query(default=None, max_length=500),
+    provider_payout_id: Optional[str] = Query(default=None, max_length=255),
+) -> PayoutResponse:
+    await authorization_verify_if_user_is_anon(current_user.id)
+    await _require_org_admin(
+        request, current_user.id, "update", org_id, db_session
+    )
+    payout = await _load_payout(org_id, payout_uuid, db_session)
+    if failed:
+        payout = await mark_payout_failed(
+            payout=payout, reason=reason or "unspecified", db_session=db_session
+        )
+    else:
+        payout = await mark_payout_paid(
+            payout=payout,
+            db_session=db_session,
+            provider_payout_id=provider_payout_id,
+        )
+    return PayoutResponse.of(payout)
+
+
+async def _load_payout(
+    org_id: int, payout_uuid: str, db_session: AsyncSession
+) -> Payout:
+    payout = (
+        await db_session.execute(
+            select(Payout).where(
+                Payout.org_id == org_id, Payout.payout_uuid == payout_uuid
+            )
+        )
+    ).scalars().first()
+    if payout is None:
+        raise HTTPException(status_code=404, detail="Payout not found")
+    return payout

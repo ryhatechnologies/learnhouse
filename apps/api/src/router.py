@@ -29,6 +29,7 @@ from src.routers.courses import migration as migration_router_module
 from src.routers.communities import communities as communities_router_module
 from src.routers.communities import discussions as discussions_router_module
 from src.routers import reviews as reviews_router_module
+from src.routers import commerce as commerce_router_module
 from src.routers.courses.activities import activities, blocks
 from src.routers.podcasts import podcasts as podcasts_router_module
 from src.routers.podcasts import episodes as episodes_router_module
@@ -242,6 +243,15 @@ v1_router.include_router(
     reviews_router_module.router,
     prefix="/reviews",
     tags=["reviews"],
+)
+# Commerce carries its own /orgs/{org_id}/... paths, so no prefix here.
+#
+# SECURITY: the payment webhook under this router does NOT yet verify provider
+# signatures. It must not be reachable from the internet until that is added —
+# without it, a forged request can mark an order paid and grant free access.
+v1_router.include_router(
+    commerce_router_module.router,
+    tags=["commerce"],
 )
 v1_router.include_router(
     podcasts_router_module.router,
