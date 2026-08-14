@@ -17,7 +17,7 @@ async function createBackup() {
   const config = readConfig(installDir)
 
   if (!config) {
-    p.log.error('No LearnHouse installation found. Run setup first.')
+    p.log.error('No [Brand Name] installation found. Run setup first.')
     process.exit(1)
   }
 
@@ -107,7 +107,7 @@ async function restoreBackup(archivePath: string) {
   const config = readConfig(installDir)
 
   if (!config) {
-    p.log.error('No LearnHouse installation found. Run setup first.')
+    p.log.error('No [Brand Name] installation found. Run setup first.')
     process.exit(1)
   }
 
@@ -206,13 +206,13 @@ async function restoreBackup(archivePath: string) {
 export async function backupCommand(archivePath?: string, options?: { restore?: boolean }) {
   // Called with --restore flag
   if (options?.restore && archivePath) {
-    p.intro(pc.cyan('LearnHouse Restore'))
+    p.intro(pc.cyan('[Brand Name] Restore'))
     await restoreBackup(archivePath)
     return
   }
 
   // No flag — in non-interactive mode default to create, otherwise prompt
-  p.intro(pc.cyan('LearnHouse Backup'))
+  p.intro(pc.cyan('[Brand Name] Backup'))
 
   if (!process.stdout.isTTY) {
     await createBackup()

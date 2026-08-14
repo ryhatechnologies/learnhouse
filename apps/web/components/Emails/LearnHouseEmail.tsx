@@ -34,7 +34,7 @@ export interface TransitionCard {
   toColor: string
 }
 
-export interface LearnHouseEmailProps {
+export interface [Brand Name]EmailProps {
   accentColor: string
   heading: string
   subtitle: string
@@ -48,7 +48,7 @@ export interface LearnHouseEmailProps {
 
 const LOGO_URL = 'https://www.learnhouse.io/learnhouse-dark.svg'
 
-export function LearnHouseEmail({
+export function [Brand Name]Email({
   accentColor,
   heading,
   subtitle,
@@ -57,7 +57,7 @@ export function LearnHouseEmail({
   card,
   transition,
   cta,
-}: LearnHouseEmailProps) {
+}: [Brand Name]EmailProps) {
   return (
     <Html>
       <Head />
@@ -68,7 +68,7 @@ export function LearnHouseEmail({
           <div style={{ height: 6, backgroundColor: accentColor }} />
 
           <Section style={{ padding: '32px 40px 8px' }}>
-            <Img src={LOGO_URL} alt="LearnHouse" height={28} style={{ marginBottom: 24 }} />
+            <Img src={LOGO_URL} alt="[Brand Name]" height={28} style={{ marginBottom: 24 }} />
             <Heading style={{ fontSize: 24, fontWeight: 800, color: '#171717', margin: '0 0 8px', lineHeight: 1.25 }}>
               {heading}
             </Heading>
@@ -133,7 +133,7 @@ export function LearnHouseEmail({
           <Hr style={{ borderColor: '#eee', margin: '24px 40px 0' }} />
           <Section style={{ padding: '16px 40px 32px' }}>
             <Text style={{ fontSize: 12, color: '#a3a3a3', margin: 0 }}>
-              LearnHouse — the open-source learning platform.
+              [Brand Name] — the open-source learning platform.
             </Text>
           </Section>
         </Container>
@@ -142,4 +142,4 @@ export function LearnHouseEmail({
   )
 }
 
-export default LearnHouseEmail
+export default [Brand Name]Email

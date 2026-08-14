@@ -134,7 +134,7 @@ class InternalPaymentsConfig(BaseModel):
     stripe: InternalStripeConfig
 
 
-class LearnHouseConfig(BaseModel):
+class [Brand Name]Config(BaseModel):
     site_name: str
     site_description: str
     contact_email: str
@@ -703,8 +703,8 @@ def get_learnhouse_config() -> LearnHouseConfig:
                 "; ".join(missing),
             )
 
-    # Create LearnHouseConfig object
-    config = LearnHouseConfig(
+    # Create [Brand Name]Config object
+    config = [Brand Name]Config(
         site_name=site_name,
         site_description=site_description,
         contact_email=contact_email,

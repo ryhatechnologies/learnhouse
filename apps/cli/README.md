@@ -1,4 +1,4 @@
-# LearnHouse CLI
+# [Brand Name] CLI
 
 The official [LearnHouse](https://learnhouse.app) CLI — deploy, manage, and operate your LearnHouse instance.
 

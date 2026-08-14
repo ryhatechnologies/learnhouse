@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import * as p from '../utils/prompt.js'
 import pc from 'picocolors'
-import type { LearnHouseConfigJson } from '../types.js'
+import type { [Brand Name]ConfigJson } from '../types.js'
 import { dockerComposeExec } from '../services/docker.js'
 
 // Shared upgrade helpers used by BOTH the Community and Enterprise update paths:
@@ -58,7 +58,7 @@ const PG_CLIENT_IMAGE = 'postgres:17'
 
 /** pg_dump the DB to ./backups before any change. Works for in-container and
  *  external databases (dialed via a client sharing the app's network). */
-export function backupDatabase(config: LearnHouseConfigJson, layout: EditionLayout, ui: UpdateLog): string {
+export function backupDatabase(config: [Brand Name]ConfigJson, layout: EditionLayout, ui: UpdateLog): string {
   const dir = config.installDir
   const backupsDir = path.join(dir, 'backups')
   fs.mkdirSync(backupsDir, { recursive: true })
@@ -197,7 +197,7 @@ export interface EeUpdateOptions {
   interactive: boolean
 }
 
-export async function updateEnterprise(config: LearnHouseConfigJson, options: EeUpdateOptions): Promise<void> {
+export async function updateEnterprise(config: [Brand Name]ConfigJson, options: EeUpdateOptions): Promise<void> {
   const dir = config.installDir
   const ui: UpdateLog = {
     log: (m) => (options.interactive ? p.log.info(m) : console.log(m)),
@@ -208,7 +208,7 @@ export async function updateEnterprise(config: LearnHouseConfigJson, options: Ee
 
   const targetTag = options.version ? options.version.replace(/^v/, '') : 'prod'
   const currentTag = readEnvVar(dir, 'EE_IMAGE_TAG') || 'prod'
-  ui.log(`Upgrading LearnHouse Enterprise: ${pc.dim(currentTag)} → ${pc.cyan(targetTag)}`)
+  ui.log(`Upgrading [Brand Name] Enterprise: ${pc.dim(currentTag)} → ${pc.cyan(targetTag)}`)
 
   if (options.backup !== false) {
     try { ui.ok(`Backup: ${backupDatabase(config, EE_LAYOUT, ui)}`) }
@@ -245,6 +245,6 @@ export async function updateEnterprise(config: LearnHouseConfigJson, options: Ee
     ui.warn('Skipped migrations (--no-migrate). Run later: docker compose exec api sh -c "cd /app && uv run alembic upgrade head"')
   }
 
-  ui.ok(`LearnHouse Enterprise upgraded to ${targetTag}.`)
+  ui.ok(`[Brand Name] Enterprise upgraded to ${targetTag}.`)
   ui.log(pc.dim(`  Rollback: EE_IMAGE_TAG=${currentTag} in ${dir}/.env, restore ./backups/, docker compose up -d`))
 }

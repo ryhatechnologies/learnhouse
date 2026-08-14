@@ -28,7 +28,7 @@ export function isEmailEnabled(): boolean {
 }
 
 const DEFAULT_FROM =
-  process.env.RESEND_FROM_EMAIL || 'LearnHouse <hello@emails.learnhouse.app>'
+  process.env.RESEND_FROM_EMAIL || '[Brand Name] <hello@emails.learnhouse.app>'
 
 export interface SendResult {
   ok: boolean
@@ -43,7 +43,7 @@ export interface SendResult {
 export async function send(
   to: string | string[],
   subject: string,
-  props: LearnHouseEmailProps,
+  props: [Brand Name]EmailProps,
   from: string = DEFAULT_FROM,
 ): Promise<SendResult> {
   // SaaS-only: transactional email never sends on OSS/self-hosted, even if a
@@ -61,7 +61,7 @@ export async function send(
       from,
       to: Array.isArray(to) ? to : [to],
       subject,
-      react: React.createElement(LearnHouseEmail, props),
+      react: React.createElement([Brand Name]Email, props),
     })
     if (error) {
       console.error('[email] Resend error:', error)

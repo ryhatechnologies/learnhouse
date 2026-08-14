@@ -9,7 +9,7 @@ from alembic import context
 
 from config.config import get_learnhouse_config
 
-# LearnHouse config
+# [Brand Name] config
 
 lh_config = get_learnhouse_config()
 

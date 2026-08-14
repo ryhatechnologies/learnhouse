@@ -164,7 +164,7 @@ export const OrgMenu = (props: any) => {
                       className="rounded-md"
                     />
                   ) : (
-                    <LearnHouseLogo logoFilter={colors.logoFilter} />
+                    <[Brand Name]Logo logoFilter={colors.logoFilter} />
                   )}
                 </div>
               </Link>
@@ -557,11 +557,11 @@ const CopilotMenuButton = ({
   )
 }
 
-const LearnHouseLogo = ({ logoFilter }: { logoFilter: string }) => {
+const [Brand Name]Logo = ({ logoFilter }: { logoFilter: string }) => {
   return (
     <Image
       src="/lrn-text.svg"
-      alt="LearnHouse logo"
+      alt="[Brand Name] logo"
       width={133}
       height={40}
       style={{ height: 'auto', filter: logoFilter }}

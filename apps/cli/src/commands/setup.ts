@@ -289,7 +289,7 @@ export async function setupCommand(options: SetupOptions) {
         if (healthy) {
           const seeded = await waitForOrgSeed(`http://localhost:${config.httpPort}`, config.orgSlug)
           if (seeded) {
-            console.log('LearnHouse is ready!')
+            console.log('[Brand Name] is ready!')
           } else {
             console.error('')
             console.error(`API is healthy but organization "${config.orgSlug}" was not seeded.`)
@@ -321,7 +321,7 @@ export async function setupCommand(options: SetupOptions) {
 
   // ─── Interactive mode ───────────────────────────────────────
   await printBanner()
-  p.intro(pc.cyan('LearnHouse Setup Wizard'))
+  p.intro(pc.cyan('[Brand Name] Setup Wizard'))
 
   // Edition selection (Community vs Enterprise)
   let edition = options.edition
@@ -541,7 +541,7 @@ export async function setupCommand(options: SetupOptions) {
 
   // Resolve Docker image version
   const s0 = p.spinner()
-  s0.start('Resolving LearnHouse image version')
+  s0.start('Resolving [Brand Name] image version')
   const { image: appImage, isLatest } = await resolveAppImage(config.channel)
   s0.stop(`Using image: ${appImage}`)
   if (isLatest) {
@@ -578,7 +578,7 @@ export async function setupCommand(options: SetupOptions) {
 
   // Start services
   const startNow = await p.confirm({
-    message: 'Start LearnHouse now?',
+    message: 'Start [Brand Name] now?',
     initialValue: true,
   })
   if (p.isCancel(startNow)) { p.cancel(); process.exit(0) }
@@ -588,7 +588,7 @@ export async function setupCommand(options: SetupOptions) {
   const finalUrl = `${finalProtocol}://${config.domain}${finalPortSuffix}`
 
   if (startNow) {
-    p.log.step('Starting LearnHouse')
+    p.log.step('Starting [Brand Name]')
     const s2 = p.spinner()
     s2.start('Pulling images and starting services (this may take a few minutes)')
 
@@ -623,14 +623,14 @@ export async function setupCommand(options: SetupOptions) {
 
     // Health check
     const s3 = p.spinner()
-    s3.start('Waiting for LearnHouse to be ready (up to 3 minutes)')
+    s3.start('Waiting for [Brand Name] to be ready (up to 3 minutes)')
 
     const healthy = await waitForHealth(`http://localhost:${config.httpPort}`)
 
     if (healthy) {
       const seeded = await waitForOrgSeed(`http://localhost:${config.httpPort}`, config.orgSlug)
       if (seeded) {
-        s3.stop('LearnHouse is ready!')
+        s3.stop('[Brand Name] is ready!')
       } else {
         s3.stop(`API is healthy but organization "${config.orgSlug}" was not seeded`)
         p.log.error(
@@ -641,12 +641,12 @@ export async function setupCommand(options: SetupOptions) {
       }
     } else {
       s3.stop('Health check timed out')
-      p.log.warn('LearnHouse may still be starting. Check status with:')
+      p.log.warn('[Brand Name] may still be starting. Check status with:')
       p.log.message(`  cd ${finalDir} && docker compose ps`)
     }
 
     // Success
-    p.log.success(pc.green(pc.bold('LearnHouse is installed!')))
+    p.log.success(pc.green(pc.bold('[Brand Name] is installed!')))
     p.log.message([
       '',
       `  ${pc.cyan('URL:')}       ${finalUrl}`,

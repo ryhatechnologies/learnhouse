@@ -63,7 +63,7 @@ export async function doctorCommand() {
   const dir = findInstallDir()
   const config = readConfig(dir)
 
-  p.intro(pc.cyan('LearnHouse Doctor'))
+  p.intro(pc.cyan('[Brand Name] Doctor'))
 
   // 1. Docker daemon
   p.log.step('Docker Environment')
@@ -82,7 +82,7 @@ export async function doctorCommand() {
   pass('Docker daemon running')
 
   if (!config) {
-    p.log.warn('No LearnHouse installation found. Skipping deployment checks.')
+    p.log.warn('No [Brand Name] installation found. Skipping deployment checks.')
     p.outro(pc.dim('Done'))
     return
   }
@@ -136,7 +136,7 @@ export async function doctorCommand() {
     // Port in use is expected if services are running
     const hasRunning = containers.some((c) => c.status.toLowerCase().startsWith('up'))
     if (hasRunning) {
-      pass(`Port ${config.httpPort} in use (by LearnHouse services)`)
+      pass(`Port ${config.httpPort} in use (by [Brand Name] services)`)
     } else {
       warn(`Port ${config.httpPort} is in use by another process`, `Free the port or change HTTP_PORT in .env`)
     }

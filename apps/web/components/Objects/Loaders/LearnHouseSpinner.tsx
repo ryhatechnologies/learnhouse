@@ -1,11 +1,11 @@
 'use client'
 
-type LearnHouseSpinnerProps = {
+type [Brand Name]SpinnerProps = {
   size?: number
   className?: string
 }
 
-function LearnHouseSpinner({ size = 44, className = '' }: LearnHouseSpinnerProps) {
+function [Brand Name]Spinner({ size = 44, className = '' }: [Brand Name]SpinnerProps) {
   return (
     <div className={`flex items-center justify-center ${className}`} style={{ width: size, height: size }}>
       <div
@@ -20,4 +20,4 @@ function LearnHouseSpinner({ size = 44, className = '' }: LearnHouseSpinnerProps
   )
 }
 
-export default LearnHouseSpinner
+export default [Brand Name]Spinner

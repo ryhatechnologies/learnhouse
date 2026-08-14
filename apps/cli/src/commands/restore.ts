@@ -22,7 +22,7 @@ export async function restoreCommand(archivePath: string) {
   const config = readConfig(installDir)
 
   if (!config) {
-    p.log.error('No LearnHouse installation found. Run setup first.')
+    p.log.error('No [Brand Name] installation found. Run setup first.')
     process.exit(1)
   }
 

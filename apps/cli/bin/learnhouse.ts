@@ -55,13 +55,13 @@ const program = new Command()
 
 program
   .name('learnhouse')
-  .description('The official LearnHouse CLI — deploy, manage, and operate your LearnHouse instance')
+  .description('The official [Brand Name] CLI — deploy, manage, and operate your [Brand Name] instance')
   .version(VERSION)
   .action(showWelcome)
 
 program
   .command('setup')
-  .description('Interactive setup wizard for LearnHouse')
+  .description('Interactive setup wizard for [Brand Name]')
   .option('--ci', 'Non-interactive mode with defaults (for CI/automation)')
   .option('--name <name>', 'Installation name (default: "default")')
   .option('--domain <domain>', 'Domain name (default: "localhost")')
@@ -89,27 +89,27 @@ program
 
 program
   .command('start')
-  .description('Start LearnHouse services')
+  .description('Start [Brand Name] services')
   .action(startCommand)
 
 program
   .command('stop')
-  .description('Stop LearnHouse services')
+  .description('Stop [Brand Name] services')
   .action(stopCommand)
 
 program
   .command('logs')
-  .description('Stream logs from LearnHouse services')
+  .description('Stream logs from [Brand Name] services')
   .action(logsCommand)
 
 program
   .command('config')
-  .description('Show current LearnHouse configuration')
+  .description('Show current [Brand Name] configuration')
   .action(configCommand)
 
 program
   .command('backup')
-  .description('Backup & restore LearnHouse database')
+  .description('Backup & restore [Brand Name] database')
   .argument('[archive]', 'Path to backup archive for restore')
   .option('--restore', 'Restore from a backup archive')
   .action(backupCommand)
@@ -121,17 +121,17 @@ program
 
 program
   .command('doctor')
-  .description('Diagnose common issues with LearnHouse')
+  .description('Diagnose common issues with [Brand Name]')
   .action(doctorCommand)
 
 program
   .command('shell')
-  .description('Open a shell in a LearnHouse container')
+  .description('Open a shell in a [Brand Name] container')
   .action(shellCommand)
 
 program
   .command('update')
-  .description('Update LearnHouse to latest or a specific version (EE: backs up the DB + runs migrations)')
+  .description('Update [Brand Name] to latest or a specific version (EE: backs up the DB + runs migrations)')
   // Note: --version is intentionally avoided here because Commander v15 intercepts
   // --version at the root program level, so subcommand --version flags silently
   // become the global version output. Use --to or -v instead.

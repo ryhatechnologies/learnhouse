@@ -28,7 +28,7 @@ function showDeployments() {
   }
 
   if (!psOutput) {
-    p.log.info('No LearnHouse deployments found.')
+    p.log.info('No [Brand Name] deployments found.')
     p.log.message(pc.dim('  Run npx learnhouse setup to create one.'))
     return
   }
@@ -156,7 +156,7 @@ async function scaleResources() {
   const dir = findInstallDir()
   const config = readConfig(dir)
   if (!config) {
-    p.log.error('No LearnHouse installation found. Run setup first.')
+    p.log.error('No [Brand Name] installation found. Run setup first.')
     process.exit(1)
   }
 
@@ -248,7 +248,7 @@ async function scaleResources() {
 // --- Main command ---
 
 export async function deploymentsCommand() {
-  p.intro(pc.cyan('LearnHouse Deployments'))
+  p.intro(pc.cyan('[Brand Name] Deployments'))
 
   const action = await p.select({
     message: 'What would you like to do?',

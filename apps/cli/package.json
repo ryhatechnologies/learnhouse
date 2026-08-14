@@ -1,7 +1,7 @@
 {
   "name": "learnhouse",
   "version": "1.5.1",
-  "description": "The official LearnHouse CLI — deploy, manage, and operate your LearnHouse instance",
+  "description": "The official [Brand Name] CLI — deploy, manage, and operate your [Brand Name] instance",
   "type": "module",
   "bin": {
     "learnhouse": "./dist/bin/learnhouse.js"
@@ -39,7 +39,7 @@
     "education",
     "learning-management-system"
   ],
-  "author": "LearnHouse",
+  "author": "[Brand Name]",
   "devDependencies": {
     "@types/node": "^26.0.0",
     "@vitest/coverage-v8": "^4",

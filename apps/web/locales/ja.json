@@ -46,11 +46,11 @@
     "help": "ヘルプ",
     "help_menu": {
       "documentation": "ドキュメント",
-      "website": "LearnHouse ウェブサイト",
+      "website": "[Brand Name] ウェブサイト",
       "discord": "Discord",
       "report_feedback": "問題の報告またはフィードバック",
       "feedback_title": "フィードバックを送信",
-      "feedback_description": "ご意見の共有、バグの報告、新機能のご提案で LearnHouse の改善にご協力ください。",
+      "feedback_description": "ご意見の共有、バグの報告、新機能のご提案で [Brand Name] の改善にご協力ください。",
       "feedback_placeholder": "お気づきの点をお聞かせください...",
       "feedback_success": "フィードバックありがとうございます！",
       "send_feedback": "フィードバックを送信",
@@ -215,7 +215,7 @@
     "organizations": "組織",
     "billing": "請求",
     "create_organization": "組織を作成",
-    "copyright": "© {{year}} LearnHouse, Inc.",
+    "copyright": "© {{year}} [Brand Name], Inc.",
     "delete_organization_error": "この組織を削除できませんでした。もう一度お試しください。",
     "org_actions": "組織の操作",
     "manage_upgrade": "管理 / アップグレード",
@@ -352,17 +352,17 @@
     "try_again_in": "{{minutes}}分後に再試行してください",
     "error_generic": "問題が発生しました。もう一度お試しください。",
     "sign_in": "サインイン",
-    "terms_text": "続行することで、LearnHouse の",
+    "terms_text": "続行することで、[Brand Name] の",
     "terms_of_service": "利用規約",
     "and": "および",
     "privacy_policy": "プライバシーポリシー",
     "image_title_forgot": "パスワードをリセット。",
     "image_subtitle_forgot": "すぐにアカウントへ戻れるようサポートします。",
-    "image_title_login": "LearnHouse へおかえりなさい。",
+    "image_title_login": "[Brand Name] へおかえりなさい。",
     "image_subtitle_login": "続きから再開しましょう — コース、受講者、ツールが待っています。",
     "image_title_reset": "あと少しです。",
     "image_subtitle_reset": "アカウントを安全に保つため、強力なパスワードを作成してください。",
-    "image_title_signup": "LearnHouse で教え始めましょう。",
+    "image_title_signup": "[Brand Name] で教え始めましょう。",
     "image_subtitle_signup": "アカウントを作成し、最初のコースを数分で公開しましょう。",
     "image_title_verify": "メールアドレスを確認。",
     "image_subtitle_verify": "アカウントを保護して始めるための、ほんの一手間です。",
@@ -1501,7 +1501,7 @@
       "import_course": "コースをインポート",
       "import_scorm": "SCORMパッケージをインポート",
       "import_scorm_description": "SCORMパッケージをインポートして新しいコースを作成",
-      "import_learnhouse": "LearnHouseコースをインポート",
+      "import_learnhouse": "[Brand Name]コースをインポート",
       "import_learnhouse_description": "LearnHouseエクスポートパッケージからコースをインポート",
       "import_select_type": "インポートするパッケージの種類を選択",
       "no_courses": "コースがまだありません",
@@ -2351,9 +2351,9 @@
         "footer_text_desc": "組織ページの下部に表示されるカスタムテキスト",
         "default_language": "デフォルト言語",
         "default_language_desc": "新しい訪問者にデフォルトで表示される言語であり、この組織を代表して送信されるメールに使用される言語です。メンバーは自分のUI言語を引き続き切り替えできます。",
-        "watermark_desc": "組織ページにLearnHouseブランドの透かしを表示",
+        "watermark_desc": "組織ページに[Brand Name]ブランドの透かしを表示",
         "watermark_free_plan": "無料プランでは透かしが常に表示されます",
-        "watermark_label": "\"Made with LearnHouse\"透かし",
+        "watermark_label": "\"Made with [Brand Name]\"透かし",
         "watermark_ee": "Enterprise Editionライセンスによって非表示になっています"
       },
       "images": {
@@ -5066,10 +5066,10 @@
       },
       "teach_the_world": {
         "title": "学んで成長する",
-        "description": "LearnHouseを最大限に活用するためのリソース。",
+        "description": "[Brand Name]を最大限に活用するためのリソース。",
         "classroom": "クラスルーム",
         "classroom_desc": "コースの成長と管理の方法を学ぶ",
-        "university": "LearnHouse大学",
+        "university": "[Brand Name]大学",
         "university_desc": "ガイド、ヒント、ベストプラクティス"
       },
       "add_content": {
@@ -5099,7 +5099,7 @@
       }
     },
     "welcome": {
-      "title": "LearnHouseへようこそ",
+      "title": "[Brand Name]へようこそ",
       "subtitle": "コースを作成し、学習者を招待し、世界と知識を共有しましょう。",
       "get_started": "始める",
       "features_title": "必要なものがすべて揃っています",
@@ -5143,7 +5143,7 @@
   "embed": {
     "not_supported_description": "このタイプのアクティビティは認証が必要で、埋め込みできません。",
     "not_supported_title": "このアクティビティはサポートされていません",
-    "powered_by": "Powered by LearnHouse",
+    "powered_by": "Powered by [Brand Name]",
     "visit_activity": "アクティビティページを訪問"
   },
   "migration": {
@@ -5648,7 +5648,7 @@
         "title": "お試しをご希望ですか？",
         "body": "代わりに",
         "link": "開発者ページ",
-        "suffix": "で LearnHouse をお試しください。"
+        "suffix": "で [Brand Name] をお試しください。"
       },
       "validation": {
         "required": "必須",

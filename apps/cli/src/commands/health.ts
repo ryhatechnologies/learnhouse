@@ -18,11 +18,11 @@ export async function healthCommand() {
   const dir = findInstallDir()
   const config = readConfig(dir)
   if (!config) {
-    p.log.error('No LearnHouse installation found. Run setup first.')
+    p.log.error('No [Brand Name] installation found. Run setup first.')
     process.exit(1)
   }
 
-  p.intro(pc.cyan('LearnHouse Health Check'))
+  p.intro(pc.cyan('[Brand Name] Health Check'))
 
   const id = config.deploymentId || autoDetectDeploymentId()
   if (!id) {

@@ -1,6 +1,6 @@
-# Tinybird Analytics for LearnHouse
+# Tinybird Analytics for [Brand Name]
 
-LearnHouse uses [Tinybird](https://www.tinybird.co/) (managed ClickHouse) for analytics event ingestion and querying. This directory contains the datasource schema and reference pipe definitions.
+[Brand Name] uses [Tinybird](https://www.tinybird.co/) (managed ClickHouse) for analytics event ingestion and querying. This directory contains the datasource schema and reference pipe definitions.
 
 ## Architecture
 
@@ -114,7 +114,7 @@ tinybird/
 
 ### Why Pipes Are Not Deployed
 
-LearnHouse uses the Tinybird **Query API** (`POST /v0/sql`) to run ClickHouse SQL directly, rather than deploying pipe endpoints. This approach:
+[Brand Name] uses the Tinybird **Query API** (`POST /v0/sql`) to run ClickHouse SQL directly, rather than deploying pipe endpoints. This approach:
 
 - Avoids Forward mode deployment complexity for pipes
 - Keeps all query logic in the Python codebase (`src/services/analytics/queries.py`)

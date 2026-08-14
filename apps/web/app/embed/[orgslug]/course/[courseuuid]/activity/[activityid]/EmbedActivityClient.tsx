@@ -121,7 +121,7 @@ function useContentReady(activityType: string, activitySubType?: string) {
 function EmbedActivityClient({ activityId, courseuuid, orgslug, bgcolor }: EmbedActivityClientProps) {
   const { t } = useTranslation()
   const searchParams = useSearchParams()
-  const showLearnHouseLogo = searchParams.get('showlearnhouselogo') !== 'false'
+  const show[Brand Name]Logo = searchParams.get('showlearnhouselogo') !== 'false'
   const textColor = searchParams.get('textcolor')
 
   const { data: activity, isLoading: activityLoading } = useActivity(activityId)
@@ -169,7 +169,7 @@ function EmbedActivityClient({ activityId, courseuuid, orgslug, bgcolor }: Embed
           <div className="mb-6">
             <Image
               src="/learnhouse_bigicon.png"
-              alt="LearnHouse"
+              alt="[Brand Name]"
               width={64}
               height={64}
               className="mx-auto"
@@ -190,7 +190,7 @@ function EmbedActivityClient({ activityId, courseuuid, orgslug, bgcolor }: Embed
             {t('embed.visit_activity')}
           </a>
         </div>
-        {showLearnHouseLogo && <PoweredByBadge activityUrl={getActivityUrl()} />}
+        {show[Brand Name]Logo && <PoweredByBadge activityUrl={getActivityUrl()} />}
       </div>
     )
   }
@@ -260,7 +260,7 @@ function EmbedActivityClient({ activityId, courseuuid, orgslug, bgcolor }: Embed
       >
         {renderActivityContent()}
       </div>
-      {showLearnHouseLogo && ready && <PoweredByBadge activityUrl={getActivityUrl()} />}
+      {show[Brand Name]Logo && ready && <PoweredByBadge activityUrl={getActivityUrl()} />}
     </div>
   )
 }
@@ -278,7 +278,7 @@ function PoweredByBadge({ activityUrl }: { activityUrl: string }) {
       >
         <Image
           src="/lrn.svg"
-          alt="LearnHouse"
+          alt="[Brand Name]"
           width={20}
           height={20}
         />

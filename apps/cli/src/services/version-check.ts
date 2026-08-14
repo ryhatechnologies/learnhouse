@@ -41,7 +41,7 @@ export async function checkForUpdates(): Promise<void> {
 }
 
 /**
- * Resolve the Docker image tag for the LearnHouse app.
+ * Resolve the Docker image tag for the [Brand Name] app.
  *
  * - channel 'dev'    → always returns ghcr.io/learnhouse/app:dev
  * - channel 'stable' → fetches the latest app release tag from GitHub, falls back to :latest

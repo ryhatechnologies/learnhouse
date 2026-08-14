@@ -50,7 +50,7 @@ export async function updateCommand(options: { version?: string; migrate?: boole
   const dir = findInstallDir()
   const config = readConfig(dir)
   if (!config) {
-    p.log.error('No LearnHouse installation found. Run `npx learnhouse setup` first.')
+    p.log.error('No [Brand Name] installation found. Run `npx learnhouse setup` first.')
     process.exit(1)
     return
   }
@@ -58,7 +58,7 @@ export async function updateCommand(options: { version?: string; migrate?: boole
   // Enterprise installs use a different upgrade path: license re-auth, EE images,
   // a pre-upgrade DB backup, and Alembic migrations against the (possibly external) DB.
   if (config.edition === 'enterprise') {
-    p.intro(pc.cyan('Upgrading LearnHouse Enterprise'))
+    p.intro(pc.cyan('Upgrading [Brand Name] Enterprise'))
     await updateEnterprise(config, {
       version: options.version,
       migrate: options.migrate,
@@ -71,9 +71,9 @@ export async function updateCommand(options: { version?: string; migrate?: boole
   const targetVersion = options.version?.replace(/^v/, '')
 
   if (targetVersion) {
-    p.intro(pc.cyan(`Updating LearnHouse to v${targetVersion}`))
+    p.intro(pc.cyan(`Updating [Brand Name] to v${targetVersion}`))
   } else {
-    p.intro(pc.cyan('Updating LearnHouse to latest'))
+    p.intro(pc.cyan('Updating [Brand Name] to latest'))
   }
 
   const ui = {
@@ -170,9 +170,9 @@ export async function updateCommand(options: { version?: string; migrate?: boole
     s.stop('Services restarted')
 
     // 4) Wait for the app, then run migrations via the shared helper.
-    s.start('Waiting for LearnHouse to be ready')
+    s.start('Waiting for [Brand Name] to be ready')
     await waitForHealth(`http://localhost:${config.httpPort}`)
-    s.stop('LearnHouse is up')
+    s.stop('[Brand Name] is up')
 
     if (options.migrate !== false) {
       p.log.step('Running database migrations')
@@ -186,9 +186,9 @@ export async function updateCommand(options: { version?: string; migrate?: boole
     }
 
     if (targetVersion) {
-      p.log.success(`LearnHouse has been updated to v${targetVersion}!`)
+      p.log.success(`[Brand Name] has been updated to v${targetVersion}!`)
     } else {
-      p.log.success('LearnHouse has been updated to the latest version!')
+      p.log.success('[Brand Name] has been updated to the latest version!')
     }
   } catch {
     s.stop('Update failed')

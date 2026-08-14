@@ -335,7 +335,7 @@ async function setupEnterpriseCi(options: EeSetupOptions): Promise<void> {
   })
 
   const secrets = resolveSecrets(installDir)
-  console.log(`Setting up LearnHouse Enterprise (${tenancy}) in ${installDir}`)
+  console.log(`Setting up [Brand Name] Enterprise (${tenancy}) in ${installDir}`)
   try {
     writeEeFiles(config, secrets)
   } catch (err) {
@@ -439,7 +439,7 @@ async function setupEnterpriseInteractive(options: EeSetupOptions): Promise<void
   }
   s.stop('Configuration files generated')
 
-  const startNow = exit(await p.confirm({ message: 'Start LearnHouse Enterprise now?', initialValue: true })) as boolean
+  const startNow = exit(await p.confirm({ message: 'Start [Brand Name] Enterprise now?', initialValue: true })) as boolean
   if (!startNow) {
     p.log.info(`Files generated in ${installDir}`)
     p.log.message(`  Start later with: cd ${installDir} && docker compose up -d`)

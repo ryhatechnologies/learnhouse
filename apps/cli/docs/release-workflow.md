@@ -1,6 +1,6 @@
 # CLI Release Workflow
 
-How to release a new version of the LearnHouse CLI to npm.
+How to release a new version of the [Brand Name] CLI to npm.
 
 ## Prerequisites
 

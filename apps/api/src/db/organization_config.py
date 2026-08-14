@@ -37,7 +37,8 @@ class AIOrgConfig(BaseModel):
 
 
 class AssignmentOrgConfig(BaseModel):
-    enabled: bool = False
+    # Enabled by default for this self-hosted deployment (was False upstream).
+    enabled: bool = True
     limit: int = 10
 
 
@@ -76,17 +77,20 @@ class APIOrgConfig(BaseModel):
 
 
 class PodcastsOrgConfig(BaseModel):
-    enabled: bool = False
+    # Enabled by default for this self-hosted deployment (was False upstream).
+    enabled: bool = True
     limit: int = 10
 
 
 class BoardsOrgConfig(BaseModel):
-    enabled: bool = False
+    # Enabled by default for this self-hosted deployment (was False upstream).
+    enabled: bool = True
     limit: int = 10
 
 
 class PlaygroundsOrgConfig(BaseModel):
-    enabled: bool = False
+    # Enabled by default for this self-hosted deployment (was False upstream).
+    enabled: bool = True
     limit: int = 10
 
 
