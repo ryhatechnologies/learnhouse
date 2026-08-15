@@ -129,6 +129,28 @@ export function formatCurrency(
   }).format(value)
 }
 
+/**
+ * Format an integer minor-unit amount (paise, cents) for display.
+ *
+ * The commerce API stores and returns money as integer minor units, never as a
+ * float, so every amount that reaches the UI has to be divided by 100 before it
+ * is shown. Doing that division inline at each call site is how "₹1,299.00"
+ * becomes "₹129900" on one screen and "₹1299" on another.
+ *
+ * Delegates to formatCurrency rather than reimplementing Intl, so a locale
+ * change still reaches this the same as every other amount. The division is the
+ * only new behaviour, and it happens at the presentation edge — never feed the
+ * result back into arithmetic.
+ */
+export function formatMinorUnits(
+  amountMinor: number,
+  currency: string,
+  lng?: string,
+  options?: Intl.NumberFormatOptions
+): string {
+  return formatCurrency(amountMinor / 100, currency, lng, options)
+}
+
 export function formatPercent(
   value: number,
   lng?: string,
