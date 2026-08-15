@@ -246,9 +246,9 @@ v1_router.include_router(
 )
 # Commerce carries its own /orgs/{org_id}/... paths, so no prefix here.
 #
-# SECURITY: the payment webhook under this router does NOT yet verify provider
-# signatures. It must not be reachable from the internet until that is added —
-# without it, a forged request can mark an order paid and grant free access.
+# The payment webhook verifies an HMAC-SHA256 signature over the raw body and
+# fails closed when LEARNHOUSE_PAYMENT_WEBHOOK_SECRET is unset, so an
+# unconfigured deployment rejects webhooks rather than trusting them.
 v1_router.include_router(
     commerce_router_module.router,
     tags=["commerce"],

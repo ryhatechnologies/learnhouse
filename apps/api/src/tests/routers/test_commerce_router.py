@@ -13,6 +13,8 @@ a 200 either way. It only shows up if you assert that a NON-admin is refused. So
 the tests below drive the endpoints as a regular non-admin user and require 403.
 """
 
+import json
+import time
 from datetime import datetime
 
 import pytest
@@ -37,6 +39,47 @@ from src.db.commerce.orders import (  # noqa: F401 — registers tables
 from src.db.commerce.tax import Coupon, CouponRedemption, TaxRule  # noqa: F401
 from src.routers.commerce import router as commerce_router
 from src.security.auth import get_current_user
+from src.services.commerce.webhook_security import (
+    SIGNATURE_HEADER,
+    TIMESTAMP_HEADER,
+    compute_signature,
+)
+
+WEBHOOK_SECRET = "t" * 40
+
+
+@pytest.fixture(autouse=True)
+def webhook_secret(monkeypatch):
+    """
+    Configure a signing secret for the whole module.
+
+    get_learnhouse_config() re-reads the environment on every call and does not
+    cache, so setting the variable here is enough for the endpoint to see it.
+    """
+    monkeypatch.setenv("LEARNHOUSE_PAYMENT_WEBHOOK_SECRET", WEBHOOK_SECRET)
+
+
+async def _post_signed(client, org_id: int, payload: dict):
+    """
+    POST a correctly signed webhook.
+
+    The signature is computed over the exact bytes sent, which is why the body is
+    serialised once here and passed as `content` rather than via `json=` — the
+    latter would re-serialise and could change the bytes the server hashes.
+    """
+    body = json.dumps(payload, separators=(",", ":")).encode()
+    ts = str(int(time.time()))
+    return await client.post(
+        f"/api/v1/orgs/{org_id}/payments/webhook",
+        content=body,
+        headers={
+            "content-type": "application/json",
+            TIMESTAMP_HEADER: ts,
+            SIGNATURE_HEADER: compute_signature(
+                secret=WEBHOOK_SECRET, timestamp=ts, body=body
+            ),
+        },
+    )
 
 
 @pytest.fixture
@@ -241,6 +284,65 @@ class TestOrderReads:
         assert "provider_payment_id" not in response.json()
 
 
+class TestWebhookSignature:
+    """
+    The webhook is the only endpoint that grants paid access and it is
+    internet-reachable, so an unsigned or missigned request must be refused
+    before anything is parsed or persisted.
+    """
+
+    async def test_unsigned_request_is_rejected(
+        self, client, db, org, regular_user, course
+    ):
+        order = Order(
+            order_uuid="order_unsigned",
+            org_id=org.id,
+            user_id=regular_user.id,
+            course_id=course.id,
+            status=OrderStatus.PENDING,
+            currency="INR",
+            subtotal_minor=118_000,
+            tax_minor=18_000,
+            total_minor=118_000,
+            provider=PaymentProvider.MANUAL,
+            idempotency_key="router-unsigned",
+            creation_date=datetime.utcnow(),
+            update_date=datetime.utcnow(),
+        )
+        db.add(order)
+        await db.commit()
+
+        response = await client.post(
+            f"/api/v1/orgs/{org.id}/payments/webhook",
+            json={
+                "provider_event_id": "evt_forged",
+                "event_type": "payment_intent.succeeded",
+                "order_uuid": "order_unsigned",
+            },
+        )
+        assert response.status_code == 401
+
+        # And critically, the order must not have been settled.
+        await db.refresh(order)
+        assert order.status == OrderStatus.PENDING
+        assert order.paid_at is None
+
+    async def test_bad_signature_is_rejected(self, client, org):
+        response = await client.post(
+            f"/api/v1/orgs/{org.id}/payments/webhook",
+            json={
+                "provider_event_id": "evt_bad",
+                "event_type": "payment_intent.succeeded",
+                "order_uuid": "whatever",
+            },
+            headers={
+                SIGNATURE_HEADER: "0" * 64,
+                TIMESTAMP_HEADER: str(int(time.time())),
+            },
+        )
+        assert response.status_code == 401
+
+
 class TestWebhookIdempotency:
     async def test_replayed_event_is_reported_as_duplicate(
         self, client, db, org, regular_user, course
@@ -269,27 +371,35 @@ class TestWebhookIdempotency:
         db.add(order)
         await db.commit()
 
-        payload = {
-            "provider_event_id": "evt_1",
-            "event_type": "payment_intent.succeeded",
-            "order_uuid": "order_webhook_1",
-        }
-        first = await client.post(
-            f"/api/v1/orgs/{org.id}/payments/webhook", json=payload
+        first = await _post_signed(
+            client,
+            org.id,
+            {
+                "provider_event_id": "evt_1",
+                "event_type": "payment_intent.succeeded",
+                "order_uuid": "order_webhook_1",
+            },
         )
         assert first.status_code == 200
         assert first.json()["status"] == "applied"
 
-        second = await client.post(
-            f"/api/v1/orgs/{org.id}/payments/webhook", json=payload
+        second = await _post_signed(
+            client,
+            org.id,
+            {
+                "provider_event_id": "evt_1",
+                "event_type": "payment_intent.succeeded",
+                "order_uuid": "order_webhook_1",
+            },
         )
         assert second.status_code == 200
         assert second.json()["status"] == "duplicate"
 
     async def test_webhook_for_unknown_order_is_404(self, client, org):
-        response = await client.post(
-            f"/api/v1/orgs/{org.id}/payments/webhook",
-            json={
+        response = await _post_signed(
+            client,
+            org.id,
+            {
                 "provider_event_id": "evt_missing",
                 "event_type": "payment_intent.succeeded",
                 "order_uuid": "no-such-order",

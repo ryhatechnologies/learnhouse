@@ -38,6 +38,11 @@ class GeneralConfig(BaseModel):
 
 class SecurityConfig(BaseModel):
     auth_jwt_secret_key: str
+    # Shared secret used to verify inbound payment-provider webhook signatures.
+    # Optional so a development or test deployment can run without payments
+    # configured; the webhook endpoint itself refuses to accept anything when
+    # this is unset rather than silently trusting the caller.
+    payment_webhook_secret: Optional[str] = None
 
 
 class AIConfig(BaseModel):
@@ -264,6 +269,22 @@ def get_learnhouse_config() -> LearnHouseConfig:
             "SECURITY ERROR: LEARNHOUSE_AUTH_JWT_SECRET_KEY must be at least 32 characters. "
             "Current length: {}. Generate a secure key with: python -c \"import secrets; print(secrets.token_urlsafe(32))\"".format(
                 len(auth_jwt_secret_key)
+            )
+        )
+
+    # Inbound payment-webhook signing secret. Left as None when unset so a
+    # deployment without payments still boots; the webhook route fails closed.
+    payment_webhook_secret = os.environ.get(
+        "LEARNHOUSE_PAYMENT_WEBHOOK_SECRET"
+    ) or yaml_config.get("security", {}).get("payment_webhook_secret")
+    if payment_webhook_secret is not None and len(payment_webhook_secret) < 32:
+        # A short shared secret is brute-forceable offline against a captured
+        # request, so reject it at startup rather than accepting a weak one.
+        raise ValueError(
+            "SECURITY ERROR: LEARNHOUSE_PAYMENT_WEBHOOK_SECRET must be at least "
+            "32 characters. Current length: {}. Generate one with: "
+            "python -c \"import secrets; print(secrets.token_urlsafe(32))\"".format(
+                len(payment_webhook_secret)
             )
         )
 
@@ -716,7 +737,10 @@ def get_learnhouse_config() -> LearnHouseConfig:
         ),
         hosting_config=hosting_config,
         database_config=database_config,
-        security_config=SecurityConfig(auth_jwt_secret_key=auth_jwt_secret_key),
+        security_config=SecurityConfig(
+            auth_jwt_secret_key=auth_jwt_secret_key,
+            payment_webhook_secret=payment_webhook_secret,
+        ),
         ai_config=ai_config,
         redis_config=RedisConfig(redis_connection_string=redis_connection_string),
         mailing_config=MailingConfig(

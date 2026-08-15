@@ -14,10 +14,11 @@ scoped to the acting user's own orders unless the caller is org staff.
 from typing import Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from config.config import get_learnhouse_config
 from src.core.events.database import get_db_session
 from src.db.commerce.ledger import Payout, PayoutStatus
 from src.db.commerce.orders import Order, OrderStatus, PaymentProvider
@@ -42,6 +43,12 @@ from src.services.commerce.payouts_service import (
     mark_payout_failed,
     mark_payout_paid,
     request_payout,
+)
+from src.services.commerce.webhook_security import (
+    SIGNATURE_HEADER,
+    TIMESTAMP_HEADER,
+    WebhookVerificationError,
+    verify_webhook_signature,
 )
 
 router = APIRouter()
@@ -295,24 +302,48 @@ class WebhookPayload(BaseModel):
         "Applies a payment result to an order. This is the ONLY path that "
         "grants access to paid content — a client-side success redirect is not "
         "trusted. Idempotent: a replayed event is recorded and ignored.\n\n"
-        "NOTE: provider signature verification is not implemented here and MUST "
-        "be added before this endpoint is exposed to the internet."
+        "Requires a valid HMAC-SHA256 signature in `x-payment-signature` over "
+        "`{timestamp}.{raw body}`, with `x-payment-timestamp` inside the replay "
+        "window. Fails closed when no signing secret is configured."
     ),
     responses={
         200: {"description": "Applied, or already applied (replay)."},
+        400: {"description": "Malformed request body."},
+        401: {"description": "Missing, expired, or invalid signature."},
         404: {"description": "Order not found."},
     },
 )
 async def api_payment_webhook(
     request: Request,
     org_id: int,
-    payload: WebhookPayload,
     db_session: AsyncSession = Depends(get_db_session),
 ) -> dict:
-    # SECURITY: signature verification belongs here, before anything is trusted.
-    # Left unimplemented deliberately rather than faked, because a stub that
-    # returns "valid" is worse than an obvious gap — it looks verified while
-    # accepting forged events. See the router registration note.
+    # The body is read and verified as RAW BYTES before anything is parsed or
+    # trusted. It is deliberately not declared as a typed parameter: FastAPI
+    # would parse it first, and re-serialising a parsed model changes key order
+    # and whitespace, so the recomputed HMAC would never match the sender's.
+    raw_body = await request.body()
+
+    config = get_learnhouse_config()
+    try:
+        verify_webhook_signature(
+            secret=config.security_config.payment_webhook_secret,
+            signature_header=request.headers.get(SIGNATURE_HEADER),
+            timestamp_header=request.headers.get(TIMESTAMP_HEADER),
+            body=raw_body,
+        )
+    except WebhookVerificationError as error:
+        # 401 with a coarse message. Distinguishing "bad timestamp" from "bad
+        # digest" would help an attacker iterate toward a forgery.
+        raise HTTPException(status_code=401, detail=str(error)) from None
+
+    try:
+        payload = WebhookPayload.model_validate_json(raw_body)
+    except ValidationError as error:
+        raise HTTPException(
+            status_code=400, detail=f"Malformed webhook body: {error.error_count()} error(s)"
+        ) from None
+
     order = await _load_order(org_id, payload.order_uuid, db_session)
 
     event, is_new = await record_payment_event(
