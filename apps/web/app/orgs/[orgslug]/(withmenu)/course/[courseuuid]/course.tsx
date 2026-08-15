@@ -25,6 +25,7 @@ import { queryKeys } from '@/lib/query/keys'
 import { getActivityWithAuthHeader } from '@services/courses/activities'
 import { useTranslation } from 'react-i18next'
 import CourseCommunitySection from '@components/Objects/Communities/CourseCommunitySection'
+import CourseReviews from '@components/Objects/Reviews/CourseReviews'
 import CourseShare from '@components/Objects/Courses/CourseShare/CourseShare'
 import { JsonLd } from '@components/SEO/JsonLd'
 import { useLHAnalytics, AnalyticsEvent } from '@services/analytics'
@@ -689,6 +690,16 @@ const CourseClient = (props: any) => {
             <Suspense fallback={<div className="animate-pulse h-48 bg-gray-100 rounded-lg mt-4" />}>
               <CourseCommunitySection courseUuid={course.course_uuid} orgslug={orgslug} />
             </Suspense>
+
+            {/* Reviews. Rendered for anonymous visitors too — the rating is part
+                of how someone decides whether to enrol. Voting is gated on a
+                session because the API requires one. */}
+            <div className="mt-4">
+              <CourseReviews
+                courseUuid={course.course_uuid}
+                isAuthenticated={!!session?.data?.tokens?.access_token}
+              />
+            </div>
           </GeneralWrapperStyled>
 
           {/* Mobile Actions Box */}
