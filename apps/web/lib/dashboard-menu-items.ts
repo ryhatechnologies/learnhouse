@@ -107,6 +107,15 @@ export const DASHBOARD_MENU_ITEMS: DashboardMenuItem[] = [
     labelKey: 'common.analytics',
   },
   {
+    // Deliberately no featureKey. This reads the commerce endpoints built in
+    // this repository, not the absent Enterprise payments API, so it must not be
+    // plan-gated the way /dash/payments/* is.
+    id: 'earnings',
+    href: '/dash/earnings',
+    icon: CurrencyCircleDollar,
+    labelKey: 'common.earnings',
+  },
+  {
     id: 'developers',
     href: '/dash/developers/api',
     icon: Code,

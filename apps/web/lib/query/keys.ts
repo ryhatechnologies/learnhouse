@@ -56,6 +56,12 @@ export const queryKeys = {
     // write (the average changes) even when the list page is unchanged.
     summary: (courseUuid: string) => ['reviews', courseUuid, 'summary'] as const,
   },
+  earnings: {
+    // Balance is the number a creator acts on, so it must refetch after any
+    // payout write rather than being served stale from cache.
+    balance: (orgId: number, currency: string) =>
+      ['earnings', orgId, 'balance', currency] as const,
+  },
   assignments: {
     list: (orgSlug: string) => ['assignments', orgSlug] as const,
     detail: (uuid: string) => ['assignment', uuid] as const,

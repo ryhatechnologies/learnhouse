@@ -236,7 +236,8 @@
     "move_up": "تحريك لأعلى",
     "move_down": "تحريك لأسفل",
     "less": "أقل",
-    "more": "المزيد"
+    "more": "المزيد",
+    "earnings": "الأرباح"
   },
   "banner": {
     "viewing_as_guest": "أنت تتصفح {{name}} كضيف.",
