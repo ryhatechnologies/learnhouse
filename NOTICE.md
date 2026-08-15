@@ -64,6 +64,38 @@ required.
 
 `PaymentOrgConfig.enabled` was left at `False` — see below.
 
+### 2026-08-15 — Replacement of upstream brand imagery
+
+The brand imagery itself was still upstream's. This is a trademark matter,
+distinct from the AGPL copyright licence: attribution in this file permits reuse
+of the *code*, but it does not license another party's marks to identify this
+platform. Replaced with original artwork:
+
+| Asset | Was | Now |
+|---|---|---|
+| `lrn.svg`, `lrn-dash.svg` | upstream logo mark (opposed quarter-circle arcs) | original geometry: three ascending bars in a rounded square |
+| `lrn-text.svg` | upstream wordmark | deleted (no remaining references) |
+| `black_logo.png` | upstream wordmark, raster | mark-only lockup at the same dimensions |
+| `learnhouse_ai_black_logo.png` | upstream AI wordmark | mark-only lockup with an amber spark |
+| `learnhouse_bigicon.png`, `learnhouse_bigicon_1.png` | upstream app icon | original mark |
+| `learnhouse_ai_simple.png`, `..._simple_colored.png`, `lrnai_icon.png` | upstream AI icons | original mark with an amber spark |
+| `UNI_LOGO.png`, `theclassroom.png` | logos of upstream's own demo deployments | deleted (0 references) |
+
+Two notes on method:
+
+- Assets were replaced **in place**, preserving each original's exact pixel and
+  viewBox dimensions, so all 40+ referencing components lay out unchanged. This
+  was chosen over editing every import: fewer edits, and no risk of a missed call
+  site continuing to render the old mark.
+- The vector wordmarks stored the product name as **paths, not text**, so no
+  string search for the brand name located them. They were found only by opening
+  each asset. Anyone repeating this exercise on another fork should inspect image
+  assets visually rather than trusting a text grep.
+
+No product name is drawn into the new artwork. The consumer brand name is not yet
+legally cleared, so a placeholder baked into a raster would have to be redone;
+the mark alone is correct today and stays correct after clearance.
+
 ### 2026-08-15 — Removal of upstream-pointing links, assets and contact details
 
 The earlier rebrand replaced visible product-name *strings*, but a number of
