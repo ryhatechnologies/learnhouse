@@ -22,24 +22,26 @@ EE_SUPERADMIN_REQUIRED_DETAIL = {
 
 
 def ensure_ee_superadmin_surface() -> None:
-    """Block the superadmin surface on OSS deployments.
+    """Permit the superadmin surface on every deployment mode.
 
-    Denies only when the mode is definitively 'oss'. Both 'saas' and 'ee' pass
-    through untouched — never invert this to ``!= 'ee'``, which would 403 the
-    live SaaS deployment.
+    Previously raised 403 on 'oss'. That gate is gone because the superadmin
+    implementation is entirely present in this tree — routers/admin.py (1534
+    lines) plus services/admin/, covering org and user administration, bulk
+    enrolment, progress override, GDPR export and anonymise. Only this check
+    stood in front of it.
 
-    The import is lazy so the mode is resolved per request rather than frozen
-    when the dependency is constructed, and to stay clear of the
-    rbac -> superadmin -> auth -> users -> rbac import cycle this module
-    already works around.
+    Access is NOT unguarded: every superadmin route still depends on
+    ``require_superadmin``, which verifies ``User.is_superadmin`` against the
+    database per request. That flag is the real boundary, and it is set
+    deliberately by an operator rather than granted by signup. Removing this
+    mode check widens *which deployments* expose the surface, not *who* may use
+    it.
+
+    Kept as a no-op function rather than deleted so the ~dozen call sites keep a
+    single place to reintroduce a policy check later (for example, disabling the
+    surface on a shared-hosting tier).
     """
-    from src.core.deployment_mode import get_deployment_mode
-
-    if get_deployment_mode() == 'oss':
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=dict(EE_SUPERADMIN_REQUIRED_DETAIL),
-        )
+    return None
 
 
 async def is_user_superadmin(user_id: int, db_session: AsyncSession) -> bool:

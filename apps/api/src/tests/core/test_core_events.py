@@ -276,11 +276,19 @@ def test_register_ee_helpers_skip_when_hook_missing(monkeypatch):
 
 
 def test_is_multi_org_allowed(monkeypatch):
-    monkeypatch.setattr("src.core.deployment_mode.get_deployment_mode", lambda: "ee")
-    assert ee_hooks.is_multi_org_allowed() is True
+    """Multi-org is permitted in every mode, including 'oss'.
 
-    monkeypatch.setattr("src.core.deployment_mode.get_deployment_mode", lambda: "local")
-    assert ee_hooks.is_multi_org_allowed() is False
+    The mode gate was removed because the multi-tenant machinery is fully present
+    in this tree (per-org RBAC, org config, invites, usergroups, org-scoped
+    queries); only this boolean withheld it. Isolation between tenants is proven
+    by src/tests/security/test_tenant_isolation.py rather than by refusing to
+    create a second org.
+    """
+    for mode in ("ee", "saas", "oss", "local"):
+        monkeypatch.setattr(
+            "src.core.deployment_mode.get_deployment_mode", lambda m=mode: m
+        )
+        assert ee_hooks.is_multi_org_allowed() is True
 
 
 @pytest.mark.asyncio

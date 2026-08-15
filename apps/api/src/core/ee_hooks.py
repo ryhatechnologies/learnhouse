@@ -61,10 +61,26 @@ def run_ee_startup(app):
         hooks.on_startup(app)
 
 def is_multi_org_allowed() -> bool:
-    """Check if multi-org mode is allowed (requires EE or SaaS)."""
-    from src.core.deployment_mode import get_deployment_mode
-    mode = get_deployment_mode()
-    return mode in ('ee', 'saas')
+    """Whether more than one organization may exist on this deployment.
+
+    Now allowed in every mode, including 'oss'. The multi-tenant machinery is
+    fully present in this tree — per-org roles and rights (security/rbac/, 672
+    lines), org creation and config (services/orgs/orgs.py, 1912 lines), per-org
+    invite codes (services/orgs/invites.py, 421 lines), usergroups, and org-scoped
+    queries throughout. None of that is an Enterprise add-on; only this boolean
+    stood in front of it, so a self-hosted operator could read the whole
+    implementation and never create a second organization.
+
+    SECURITY: multi-tenancy is only safe because every read and write is
+    org-scoped. Cross-tenant isolation is asserted by dedicated tests rather than
+    assumed — see src/tests/security/test_tenant_isolation.py. Do not relax this
+    without those tests passing: the failure mode is one customer reading
+    another's learners.
+
+    Subdomain host resolution is a separate concern and still needs the tenancy
+    resolver; orgs remain reachable by explicit slug regardless.
+    """
+    return True
 
 
 async def check_ee_activity_paid_access(request, activity_id, user, db_session) -> bool:

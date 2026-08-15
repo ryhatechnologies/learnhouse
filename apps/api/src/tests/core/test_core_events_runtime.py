@@ -383,12 +383,15 @@ def test_ee_hook_registration_and_paid_access(monkeypatch):
     assert router_calls == [router]
     assert startup_calls == [app]
 
-    monkeypatch.setattr("src.core.deployment_mode.get_deployment_mode", lambda: "ee")
-    assert ee_hooks.is_multi_org_allowed() is True
-    monkeypatch.setattr("src.core.deployment_mode.get_deployment_mode", lambda: "saas")
-    assert ee_hooks.is_multi_org_allowed() is True
-    monkeypatch.setattr("src.core.deployment_mode.get_deployment_mode", lambda: "free")
-    assert ee_hooks.is_multi_org_allowed() is False
+    # Multi-org is now permitted in every mode. The mode gate was removed because
+    # the multi-tenant machinery ships in this tree; isolation between tenants is
+    # proven by src/tests/security/test_tenant_isolation.py rather than by
+    # refusing to create a second organization.
+    for mode in ("ee", "saas", "free", "oss"):
+        monkeypatch.setattr(
+            "src.core.deployment_mode.get_deployment_mode", lambda m=mode: m
+        )
+        assert ee_hooks.is_multi_org_allowed() is True
 
     result = asyncio.run(
         ee_hooks.check_ee_activity_paid_access(

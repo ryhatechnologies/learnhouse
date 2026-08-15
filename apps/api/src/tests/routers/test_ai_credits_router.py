@@ -248,18 +248,36 @@ class TestAICreditsRouter:
 
 
 class TestAICreditsOSSGate:
-    """The credit mutators are Enterprise-only; the read endpoint is not."""
+    """The credit mutators are superadmin-only; the read endpoint is not.
 
-    async def test_mutators_403_in_oss(self, client, org):
-        with patch("src.core.deployment_mode.get_deployment_mode", return_value="oss"):
+    These used to be refused with an ``ee_required`` detail, because
+    ``ensure_ee_superadmin_surface()`` 403'd the entire superadmin surface on OSS
+    deployments. That mode gate was removed, so the refusal now comes from the
+    check that actually matters — ``is_user_superadmin`` — and the detail is a
+    plain string rather than the licence dict.
+
+    The security posture is unchanged, and it is the point of this class: these
+    endpoints grant paid AI quota with NO payment verification, so an ordinary org
+    admin reaching them could mint unlimited free credits for their own tenant.
+    A non-superadmin must get 403 in every deployment mode.
+    """
+
+    @pytest.mark.parametrize("mode", ["oss", "saas", "ee"])
+    async def test_mutators_refuse_non_superadmin(self, client, org, mode):
+        with patch(
+            "src.core.deployment_mode.get_deployment_mode", return_value=mode
+        ):
             for path, payload in (
                 (f"/api/v1/orgs/{org.id}/ai-credits/add", {"amount": 10}),
                 (f"/api/v1/orgs/{org.id}/ai-credits/reset", {}),
                 (f"/api/v1/orgs/{org.id}/ai-credits/set", {"amount": 10}),
             ):
                 response = await client.post(path, json=payload)
-                assert response.status_code == 403, path
-                assert response.json()["detail"]["error"] == "ee_required", path
+                assert response.status_code == 403, f"{mode} {path}"
+                # Refused for lacking superadmin, not for lacking a licence.
+                assert "uperadmin" in str(
+                    response.json()["detail"]
+                ), f"{mode} {path}"
 
     async def test_get_still_works_in_oss(self, client, org):
         # Regression guard: three non-admin billing and usage surfaces read
