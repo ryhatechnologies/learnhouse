@@ -39,6 +39,16 @@ from src.security.rbac.constants import ADMIN_OR_MAINTAINER_ROLE_IDS
 from src.security.superadmin import is_user_superadmin
 from src.services.courses.thumbnails import upload_thumbnail
 from src.services.search.normalization import LIKE_ESCAPE_CHAR, build_like_pattern
+from src.services.search.fulltext import (
+    WEIGHT_BODY,
+    WEIGHT_SECONDARY,
+    WEIGHT_TITLE,
+    fulltext_match,
+    fulltext_rank,
+    ilike_fallback_match,
+    prepare_query,
+    supports_fulltext,
+)
 from src.services.webhooks.dispatch import dispatch_webhooks
 from fastapi import HTTPException, Request, UploadFile, status
 from datetime import datetime
@@ -481,23 +491,48 @@ async def search_courses(
     limit = min(limit, 100)
     offset = (page - 1) * limit
 
-    pattern = build_like_pattern(search_query)
+    prepared_query = prepare_query(search_query)
+    use_fulltext = supports_fulltext(db_session.bind.dialect) and bool(prepared_query)  # type: ignore[union-attr]
+
+    # Weighted columns, title highest, so a title hit outranks a passing mention
+    # in a long description.
+    weighted_columns = (
+        (Course.name, WEIGHT_TITLE),
+        (Course.tags, WEIGHT_SECONDARY),
+        (Course.learnings, WEIGHT_SECONDARY),
+        (Course.description, WEIGHT_BODY),
+        (Course.about, WEIGHT_BODY),
+    )
+
+    # The rank must be in the SELECT list, not only in ORDER BY. Postgres rejects
+    # `SELECT DISTINCT ... ORDER BY <expression not in select list>`, and the
+    # authenticated branch below adds .distinct(). SQLite accepts that form, so
+    # the test suite would pass while production returned a 500.
+    rank_column = (
+        fulltext_rank(prepared_query, *weighted_columns) if use_fulltext else None
+    )
 
     needs_distinct = False
     query = (
-        select(Course)
-        .join(Organization)
-        .where(Organization.slug == org_slug)
-        .where(
-            or_(
-                Course.name.ilike(pattern, escape=LIKE_ESCAPE_CHAR),  # type: ignore[attr-defined]
-                Course.description.ilike(pattern, escape=LIKE_ESCAPE_CHAR),  # type: ignore[attr-defined]
-                Course.about.ilike(pattern, escape=LIKE_ESCAPE_CHAR),  # type: ignore[attr-defined]
-                Course.learnings.ilike(pattern, escape=LIKE_ESCAPE_CHAR),  # type: ignore[attr-defined]
-                Course.tags.ilike(pattern, escape=LIKE_ESCAPE_CHAR),  # type: ignore[attr-defined]
+        select(Course, rank_column.label("search_rank"))
+        if rank_column is not None
+        else select(Course)
+    )
+    query = query.join(Organization).where(Organization.slug == org_slug)
+
+    if use_fulltext:
+        query = query.where(fulltext_match(prepared_query, *weighted_columns))
+    elif prepared_query:
+        query = query.where(
+            ilike_fallback_match(
+                prepared_query,
+                Course.name,
+                Course.description,
+                Course.about,
+                Course.learnings,
+                Course.tags,
             )
         )
-    )
 
     search_acting_user_id = resolve_acting_user_id(current_user)
 
@@ -534,11 +569,19 @@ async def search_courses(
             ))
         )
 
-    # Apply ordering and pagination — only use DISTINCT when outerjoins may produce duplicates
-    query = query.order_by(Course.creation_date.desc()).offset(offset).limit(limit)
+    # Relevance first when a full-text query ran, with recency as the tiebreaker
+    # so equally-ranked results are stable and favour newer content. Without a
+    # search term there is no rank to order by, so recency alone applies.
+    if rank_column is not None:
+        query = query.order_by(rank_column.desc(), Course.creation_date.desc())
+    else:
+        query = query.order_by(Course.creation_date.desc())
+    query = query.offset(offset).limit(limit)
     if needs_distinct:
         query = query.distinct()
 
+    # `.scalars()` takes the first column, which is Course in both shapes — the
+    # labelled rank rides along only to satisfy Postgres's DISTINCT rule.
     courses = (await db_session.execute(query)).scalars().all()
 
     if not courses:
