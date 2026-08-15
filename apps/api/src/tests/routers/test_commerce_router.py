@@ -13,6 +13,8 @@ a 200 either way. It only shows up if you assert that a NON-admin is refused. So
 the tests below drive the endpoints as a regular non-admin user and require 403.
 """
 
+import hashlib
+import hmac
 import json
 import time
 from datetime import datetime
@@ -20,6 +22,7 @@ from datetime import datetime
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlmodel import select
 
 from src.core.events.database import get_db_session
 from src.db.commerce.ledger import (  # noqa: F401 — registers tables
@@ -406,3 +409,179 @@ class TestWebhookIdempotency:
             },
         )
         assert response.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Razorpay webhook
+# ---------------------------------------------------------------------------
+
+RAZORPAY_WEBHOOK_SECRET = "r" * 40
+
+
+@pytest.fixture
+def razorpay_configured(monkeypatch):
+    monkeypatch.setenv("LEARNHOUSE_RAZORPAY_KEY_ID", "rzp_test_abc123")
+    monkeypatch.setenv("LEARNHOUSE_RAZORPAY_KEY_SECRET", "k" * 40)
+    monkeypatch.setenv("LEARNHOUSE_RAZORPAY_WEBHOOK_SECRET", RAZORPAY_WEBHOOK_SECRET)
+
+
+async def _post_razorpay(client, org_id: int, payload: dict, *, secret=None):
+    """
+    POST a Razorpay webhook signed the way Razorpay signs: HMAC-SHA256 of the
+    raw body alone, with no timestamp.
+    """
+    body = json.dumps(payload, separators=(",", ":")).encode()
+    sig = hmac.new(
+        (secret or RAZORPAY_WEBHOOK_SECRET).encode(), body, hashlib.sha256
+    ).hexdigest()
+    return await client.post(
+        f"/api/v1/orgs/{org_id}/payments/razorpay/webhook",
+        content=body,
+        headers={"content-type": "application/json", "x-razorpay-signature": sig},
+    )
+
+
+async def _pending_razorpay_order(db, org, user_id, course_id, uuid="order_rzp_local"):
+    order = Order(
+        order_uuid=uuid,
+        org_id=org.id,
+        user_id=user_id,
+        course_id=course_id,
+        status=OrderStatus.PENDING,
+        currency="INR",
+        subtotal_minor=118_000,
+        tax_minor=18_000,
+        total_minor=118_000,
+        tax_rate_bps=1_800,
+        tax_inclusive=True,
+        provider=PaymentProvider.RAZORPAY,
+        idempotency_key=f"idem-{uuid}",
+        provider_metadata={"razorpay_order_id": "order_rzp_remote"},
+        creation_date=datetime.utcnow(),
+        update_date=datetime.utcnow(),
+    )
+    db.add(order)
+    await db.commit()
+    await db.refresh(order)
+    return order
+
+
+def _captured_payload(receipt="order_rzp_local", event_id="evt_rzp_1"):
+    return {
+        "id": event_id,
+        "event": "order.paid",
+        "payload": {
+            "order": {"entity": {"id": "order_rzp_remote", "receipt": receipt}},
+            "payment": {"entity": {"id": "pay_rzp_1", "order_id": "order_rzp_remote"}},
+        },
+    }
+
+
+class TestRazorpayWebhook:
+    async def test_unsigned_request_is_rejected(
+        self, client, db, org, regular_user, course, razorpay_configured
+    ):
+        order = await _pending_razorpay_order(db, org, regular_user.id, course.id)
+        response = await client.post(
+            f"/api/v1/orgs/{org.id}/payments/razorpay/webhook",
+            json=_captured_payload(),
+        )
+        assert response.status_code == 401
+        await db.refresh(order)
+        assert order.status == OrderStatus.PENDING
+
+    async def test_wrong_secret_is_rejected(
+        self, client, db, org, regular_user, course, razorpay_configured
+    ):
+        order = await _pending_razorpay_order(db, org, regular_user.id, course.id)
+        response = await _post_razorpay(
+            client, org.id, _captured_payload(), secret="x" * 40
+        )
+        assert response.status_code == 401
+        await db.refresh(order)
+        assert order.status == OrderStatus.PENDING
+
+    async def test_capture_settles_the_order_and_grants_access(
+        self, client, db, org, regular_user, course, razorpay_configured
+    ):
+        from src.db.trail_runs import TrailRun
+
+        order = await _pending_razorpay_order(db, org, regular_user.id, course.id)
+        response = await _post_razorpay(client, org.id, _captured_payload())
+        assert response.status_code == 200
+        assert response.json()["status"] == "applied"
+
+        await db.refresh(order)
+        assert order.status == OrderStatus.PAID
+        assert order.provider_payment_id == "pay_rzp_1"
+
+        runs = (
+            await db.execute(
+                select(TrailRun).where(
+                    TrailRun.user_id == regular_user.id,
+                    TrailRun.course_id == course.id,
+                )
+            )
+        ).scalars().all()
+        assert len(runs) == 1
+
+    async def test_replayed_event_does_not_apply_twice(
+        self, client, db, org, regular_user, course, razorpay_configured
+    ):
+        await _pending_razorpay_order(db, org, regular_user.id, course.id)
+        first = await _post_razorpay(client, org.id, _captured_payload())
+        assert first.json()["status"] == "applied"
+        second = await _post_razorpay(client, org.id, _captured_payload())
+        assert second.json()["status"] == "duplicate"
+
+    async def test_unknown_receipt_is_404(
+        self, client, org, razorpay_configured
+    ):
+        response = await _post_razorpay(
+            client, org.id, _captured_payload(receipt="no-such-order")
+        )
+        assert response.status_code == 404
+
+    async def test_non_actionable_event_is_ignored(
+        self, client, db, org, regular_user, course, razorpay_configured
+    ):
+        """payment.authorized must be recorded but must not settle the order."""
+        order = await _pending_razorpay_order(db, org, regular_user.id, course.id)
+        payload = _captured_payload(event_id="evt_authorized")
+        payload["event"] = "payment.authorized"
+        response = await _post_razorpay(client, org.id, payload)
+        assert response.status_code == 200
+        assert response.json()["status"] == "ignored"
+        await db.refresh(order)
+        assert order.status == OrderStatus.PENDING
+
+    async def test_failed_event_marks_order_failed(
+        self, client, db, org, regular_user, course, razorpay_configured
+    ):
+        order = await _pending_razorpay_order(db, org, regular_user.id, course.id)
+        payload = _captured_payload(event_id="evt_failed")
+        payload["event"] = "payment.failed"
+        response = await _post_razorpay(client, org.id, payload)
+        assert response.status_code == 200
+        await db.refresh(order)
+        assert order.status == OrderStatus.FAILED
+
+    async def test_fails_closed_when_secret_unset(
+        self, client, db, org, regular_user, course, monkeypatch
+    ):
+        monkeypatch.delenv("LEARNHOUSE_RAZORPAY_WEBHOOK_SECRET", raising=False)
+        await _pending_razorpay_order(db, org, regular_user.id, course.id)
+        response = await _post_razorpay(client, org.id, _captured_payload())
+        assert response.status_code == 503
+
+    async def test_cross_tenant_webhook_cannot_settle_another_orgs_order(
+        self, client, db, org, other_org, regular_user, course, razorpay_configured
+    ):
+        """An org-scoped lookup must refuse a receipt belonging to another tenant."""
+        order = await _pending_razorpay_order(db, org, regular_user.id, course.id)
+        response = await _post_razorpay(
+            client, other_org.id, _captured_payload()
+        )
+        assert response.status_code == 404
+        await db.refresh(order)
+        assert order.status == OrderStatus.PENDING

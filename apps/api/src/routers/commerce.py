@@ -11,6 +11,7 @@ Every write authorizes server-side in the service layer. Read endpoints are
 scoped to the acting user's own orders unless the caller is org staff.
 """
 
+import json
 from typing import Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -44,6 +45,7 @@ from src.services.commerce.payouts_service import (
     mark_payout_paid,
     request_payout,
 )
+from src.services.commerce import razorpay_provider as razorpay
 from src.services.commerce.webhook_security import (
     SIGNATURE_HEADER,
     TIMESTAMP_HEADER,
@@ -179,6 +181,264 @@ async def api_create_checkout(
         billing_country=payload.billing_country,
     )
     return OrderResponse.of(order)
+
+
+class RazorpayCheckoutResponse(BaseModel):
+    """
+    Everything a browser needs to open Razorpay Checkout.
+
+    `key_id` is a publishable identifier and safe to expose; `key_secret` is
+    never returned. `amount_minor` is echoed so the client cannot decide the
+    price — the figure the user is charged is the one the server computed.
+    """
+
+    order: OrderResponse
+    razorpay_key_id: str
+    razorpay_order_id: str
+    amount_minor: int
+    currency: str
+
+
+@router.post(
+    "/orgs/{org_id}/checkout/razorpay",
+    response_model=RazorpayCheckoutResponse,
+    summary="Create an order and its matching Razorpay order",
+    description=(
+        "Creates the local PENDING order, then creates a Razorpay order for the "
+        "server-computed total and returns the identifiers needed to open "
+        "Razorpay Checkout. Still does NOT grant access — entitlement comes only "
+        "from a verified webhook.\n\n"
+        "A free order (total 0 after discount) is rejected here: there is nothing "
+        "to charge, so it should be enrolled through the free path instead."
+    ),
+    responses={
+        400: {"description": "Free order, invalid coupon, or coupon already used."},
+        403: {"description": "Not authenticated."},
+        404: {"description": "Course not found in this organization."},
+        409: {"description": "Course already purchased."},
+        502: {"description": "Razorpay could not be reached or rejected the order."},
+        503: {"description": "Razorpay is not configured on this deployment."},
+    },
+)
+async def api_create_razorpay_checkout(
+    request: Request,
+    org_id: int,
+    payload: CheckoutRequest,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> RazorpayCheckoutResponse:
+    if not razorpay.is_configured():
+        # 503, not 500: the deployment is missing configuration, it is not broken.
+        raise HTTPException(
+            status_code=503, detail="Razorpay is not configured on this deployment"
+        )
+
+    order = await create_order(
+        request,
+        org_id=org_id,
+        course_id=payload.course_id,
+        price_minor=payload.price_minor,
+        currency=payload.currency,
+        idempotency_key=payload.idempotency_key,
+        current_user=current_user,
+        db_session=db_session,
+        provider=PaymentProvider.RAZORPAY,
+        coupon_code=payload.coupon_code,
+        billing_country=payload.billing_country,
+    )
+
+    if order.total_minor <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Order total is zero; use free enrolment rather than checkout",
+        )
+
+    # Reuse an existing provider order when this local order already has one, so
+    # a retried checkout does not create a second Razorpay order for one purchase.
+    existing_id = (order.provider_metadata or {}).get("razorpay_order_id")
+    if isinstance(existing_id, str) and existing_id:
+        return RazorpayCheckoutResponse(
+            order=OrderResponse.of(order),
+            razorpay_key_id=razorpay.publishable_key_id(),
+            razorpay_order_id=existing_id,
+            amount_minor=order.total_minor,
+            currency=order.currency,
+        )
+
+    provider_order = await razorpay.create_provider_order(
+        # The server's computed total, never the client's number.
+        amount_minor=order.total_minor,
+        currency=order.currency,
+        # Our order uuid, so a webhook can be mapped back to this order and so
+        # reconciliation works even if a webhook is lost entirely.
+        receipt=order.order_uuid,
+        notes={"course_id": str(order.course_id), "org_id": str(org_id)},
+    )
+
+    provider_order_id = provider_order.get("id")
+    if not isinstance(provider_order_id, str) or not provider_order_id:
+        raise HTTPException(
+            status_code=502, detail="Razorpay did not return an order id"
+        )
+
+    meta = dict(order.provider_metadata or {})
+    meta["razorpay_order_id"] = provider_order_id
+    order.provider_metadata = meta
+    db_session.add(order)
+    await db_session.commit()
+    await db_session.refresh(order)
+
+    return RazorpayCheckoutResponse(
+        order=OrderResponse.of(order),
+        razorpay_key_id=razorpay.publishable_key_id(),
+        razorpay_order_id=provider_order_id,
+        amount_minor=order.total_minor,
+        currency=order.currency,
+    )
+
+
+@router.post(
+    "/orgs/{org_id}/payments/razorpay/webhook",
+    summary="Handle a verified Razorpay webhook",
+    description=(
+        "The only path that grants access to paid content for Razorpay orders. "
+        "Verifies `X-Razorpay-Signature`, which is HMAC-SHA256 of the raw body "
+        "alone using the webhook secret — Razorpay sends no timestamp, so replay "
+        "protection comes from event-id idempotency instead. Fails closed when "
+        "the webhook secret is unset."
+    ),
+    responses={
+        200: {"description": "Applied, or already applied (replay)."},
+        400: {"description": "Malformed body, or no order reference present."},
+        401: {"description": "Invalid or missing signature."},
+        404: {"description": "Referenced order not found."},
+        503: {"description": "Razorpay webhook secret is not configured."},
+    },
+)
+async def api_razorpay_webhook(
+    request: Request,
+    org_id: int,
+    db_session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    # Raw bytes, verified before anything is parsed. Razorpay signs the exact
+    # body it sent; a re-serialised parse would not produce the same digest.
+    raw_body = await request.body()
+    try:
+        razorpay.verify_webhook_signature(
+            body=raw_body, signature=request.headers.get(razorpay.SIGNATURE_HEADER)
+        )
+    except razorpay.RazorpayNotConfigured as error:
+        raise HTTPException(status_code=503, detail=str(error)) from None
+    except razorpay.RazorpaySignatureError as error:
+        raise HTTPException(status_code=401, detail=str(error)) from None
+
+    try:
+        payload = json.loads(raw_body)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Malformed webhook body") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Malformed webhook body")
+
+    extracted = razorpay.extract_event(payload)
+    receipt = extracted.get("receipt")
+    provider_order_id = extracted.get("provider_order_id")
+
+    order = await _resolve_razorpay_order(
+        org_id=org_id,
+        receipt=receipt,
+        provider_order_id=provider_order_id,
+        db_session=db_session,
+    )
+
+    # Razorpay's own event id, so order.paid and payment.captured for the same
+    # capture are recorded separately but only one settles the order.
+    event_id = (
+        payload.get("id")
+        or extracted.get("payment_id")
+        or f"{provider_order_id}:{extracted.get('event')}"
+    )
+
+    event, is_new = await record_payment_event(
+        org_id=org_id,
+        provider=PaymentProvider.RAZORPAY,
+        provider_event_id=str(event_id),
+        event_type=str(extracted.get("event") or "unknown"),
+        payload=payload,
+        db_session=db_session,
+        order_id=order.id,
+    )
+    if not is_new:
+        await db_session.commit()
+        return {"status": "duplicate", "order_status": str(order.status)}
+
+    if razorpay.is_captured_event(extracted.get("event")):
+        order = await mark_order_paid(
+            order=order,
+            db_session=db_session,
+            provider_payment_id=extracted.get("payment_id"),
+            event=event,
+        )
+    elif razorpay.is_failed_event(extracted.get("event")):
+        order = await mark_order_failed(
+            order=order,
+            db_session=db_session,
+            reason=str(extracted.get("event")),
+        )
+    else:
+        # An event we do not act on (e.g. payment.authorized) is still recorded
+        # so reconciliation can see it, but must not change the order.
+        event.processed = True
+        db_session.add(event)
+        await db_session.commit()
+        return {"status": "ignored", "order_status": str(order.status)}
+
+    return {"status": "applied", "order_status": str(order.status)}
+
+
+async def _resolve_razorpay_order(
+    *,
+    org_id: int,
+    receipt: Optional[str],
+    provider_order_id: Optional[str],
+    db_session: AsyncSession,
+) -> Order:
+    """
+    Map a Razorpay webhook back to a local order.
+
+    Prefers `receipt`, which is our own order uuid and therefore exact. Falls
+    back to the stored razorpay_order_id for events whose payload omits the
+    receipt. Both lookups are org-scoped so a webhook aimed at one tenant cannot
+    settle another tenant's order.
+    """
+    if receipt:
+        order = (
+            await db_session.execute(
+                select(Order).where(
+                    Order.org_id == org_id, Order.order_uuid == receipt
+                )
+            )
+        ).scalars().first()
+        if order is not None:
+            return order
+
+    if provider_order_id:
+        candidates = (
+            await db_session.execute(
+                select(Order).where(
+                    Order.org_id == org_id,
+                    Order.provider == PaymentProvider.RAZORPAY,
+                )
+            )
+        ).scalars().all()
+        for candidate in candidates:
+            if (candidate.provider_metadata or {}).get(
+                "razorpay_order_id"
+            ) == provider_order_id:
+                return candidate
+
+    raise HTTPException(
+        status_code=404, detail="No local order matches this webhook"
+    )
 
 
 @router.get(

@@ -45,6 +45,29 @@ class SecurityConfig(BaseModel):
     payment_webhook_secret: Optional[str] = None
 
 
+class RazorpayConfig(BaseModel):
+    """
+    Razorpay credentials.
+
+    All three are optional so a deployment without payments still boots. Every
+    consumer checks `is_configured` and fails closed rather than assuming the
+    keys are present — a half-configured provider must refuse to take money, not
+    take it and fail to reconcile.
+
+    `webhook_secret` is distinct from `key_secret`: Razorpay signs webhooks with
+    the secret set on the webhook itself in the dashboard, not with the API key
+    secret. Conflating them makes every signature check fail.
+    """
+
+    key_id: Optional[str] = None
+    key_secret: Optional[str] = None
+    webhook_secret: Optional[str] = None
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.key_id and self.key_secret)
+
+
 class AIConfig(BaseModel):
     is_ai_enabled: bool | None
     # Provider-agnostic generation config (Pydantic AI). `provider` selects the SDK
@@ -137,6 +160,9 @@ class InternalStripeConfig(BaseModel):
 
 class InternalPaymentsConfig(BaseModel):
     stripe: InternalStripeConfig
+    # Defaulted so existing deployments and tests that construct this without
+    # Razorpay keep working; an unconfigured provider refuses to take money.
+    razorpay: RazorpayConfig = RazorpayConfig()
 
 
 class LearnHouseConfig(BaseModel):
@@ -590,6 +616,23 @@ def get_learnhouse_config() -> LearnHouseConfig:
         "stripe", {}
     ).get("stripe_client_id")
 
+    # Razorpay. `webhook_secret` is the secret configured on the webhook in the
+    # Razorpay dashboard, NOT key_secret — Razorpay signs webhooks with the
+    # former, so conflating them makes every signature check fail.
+    razorpay_key_id = os.environ.get(
+        "LEARNHOUSE_RAZORPAY_KEY_ID"
+    ) or yaml_config.get("payments_config", {}).get("razorpay", {}).get("key_id")
+
+    razorpay_key_secret = os.environ.get(
+        "LEARNHOUSE_RAZORPAY_KEY_SECRET"
+    ) or yaml_config.get("payments_config", {}).get("razorpay", {}).get("key_secret")
+
+    razorpay_webhook_secret = os.environ.get(
+        "LEARNHOUSE_RAZORPAY_WEBHOOK_SECRET"
+    ) or yaml_config.get("payments_config", {}).get("razorpay", {}).get(
+        "webhook_secret"
+    )
+
     # Create HostingConfig and DatabaseConfig objects
     hosting_config = HostingConfig(
         tenancy=tenancy,
@@ -760,7 +803,12 @@ def get_learnhouse_config() -> LearnHouseConfig:
                 stripe_webhook_standard_secret=stripe_webhook_standard_secret,
                 stripe_webhook_connect_secret=stripe_webhook_connect_secret,
                 stripe_client_id=stripe_client_id
-            )
+            ),
+            razorpay=RazorpayConfig(
+                key_id=razorpay_key_id,
+                key_secret=razorpay_key_secret,
+                webhook_secret=razorpay_webhook_secret,
+            ),
         ),
         tinybird_config=tinybird_config,
         judge0_config=judge0_config,
