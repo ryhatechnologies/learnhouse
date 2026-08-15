@@ -47,6 +47,15 @@ export const queryKeys = {
     comments: (uuid: string, page: number) => ['discussion', uuid, 'comments', page] as const,
     reactions: (uuid: string) => ['discussion', uuid, 'reactions'] as const,
   },
+  reviews: {
+    // Page is part of the key so paging does not overwrite the cached page the
+    // user came from.
+    list: (courseUuid: string, page: number) =>
+      ['reviews', courseUuid, 'list', page] as const,
+    // Kept separate from the list: the summary must be invalidated after any
+    // write (the average changes) even when the list page is unchanged.
+    summary: (courseUuid: string) => ['reviews', courseUuid, 'summary'] as const,
+  },
   assignments: {
     list: (orgSlug: string) => ['assignments', orgSlug] as const,
     detail: (uuid: string) => ['assignment', uuid] as const,
