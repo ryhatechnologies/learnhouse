@@ -37,8 +37,17 @@ RESERVED_DOMAIN_PATTERNS = [
     r'^127\.0\.0\.1$',
 ]
 
-# Learnhouse domain for CNAME instructions
-LEARNHOUSE_DOMAIN = os.getenv('LEARNHOUSE_DOMAIN', 'learnhouse.io')
+# Platform domain used in the CNAME instructions we hand to customers.
+#
+# The default MUST NOT be a domain we do not control. It previously fell back to
+# the upstream project's domain, which meant an operator who had not set
+# LEARNHOUSE_DOMAIN would instruct their customers to point live DNS at a third
+# party's servers: the customer's domain would either fail to resolve or serve
+# somebody else's platform, and we would have caused the misconfiguration.
+#
+# Empty is the safe default. `get_verification_instructions` detects it and says
+# the platform domain is not configured instead of emitting a wrong CNAME target.
+LEARNHOUSE_DOMAIN = os.getenv('LEARNHOUSE_DOMAIN', '')
 
 
 def generate_verification_token() -> str:
@@ -112,9 +121,28 @@ def get_verification_instructions(domain: str, token: str, org_slug: str) -> Cus
         cname_record_host = "@"
 
     txt_record_value = f"learnhouse-verify={token}"
-    cname_record_value = f"{org_slug}.{LEARNHOUSE_DOMAIN}"
 
-    instructions = f"""
+    # With no platform domain configured there is no correct CNAME target. Say so
+    # rather than emitting one that points somewhere we do not control — a wrong
+    # DNS record is worse than an explicit "not configured", because the customer
+    # will publish it and then debug their own DNS for hours.
+    if not LEARNHOUSE_DOMAIN.strip():
+        cname_record_value = ""
+        instructions = f"""
+Domain routing is not configured on this deployment yet.
+
+The verification record below is ready, but the CNAME target cannot be issued
+until an administrator sets the platform domain (LEARNHOUSE_DOMAIN).
+
+1. TXT Record (for verification):
+   Host: {txt_record_host}
+   Value: {txt_record_value}
+
+Please contact support to finish connecting this domain.
+"""
+    else:
+        cname_record_value = f"{org_slug}.{LEARNHOUSE_DOMAIN}"
+        instructions = f"""
 To verify your domain, add the following DNS records at your domain provider:
 
 1. TXT Record (for verification):

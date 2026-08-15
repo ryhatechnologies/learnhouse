@@ -134,26 +134,77 @@ class TestCustomDomainHelpers:
         assert _get_subdomain_prefix("contribhub.com") == ""
         assert _get_subdomain_prefix("docs.learn.contribhub.com") == "docs.learn"
 
-        info = get_verification_instructions(
-            "docs.example.com",
-            "token123",
-            "test-org",
-        )
+        # Pin the platform domain rather than reading the module global. These
+        # assertions used to interpolate LEARNHOUSE_DOMAIN into the expected
+        # value, so they passed for ANY default — including the upstream domain
+        # the code used to fall back to. Pinning it means the test would fail if
+        # the CNAME target regressed.
+        with patch.object(custom_domains_service, "LEARNHOUSE_DOMAIN", "platform.test"):
+            info = get_verification_instructions(
+                "docs.example.com",
+                "token123",
+                "test-org",
+            )
 
         assert info.domain == "docs.example.com"
         assert info.status == "pending"
         assert info.txt_record_host == "_learnhouse-verification.docs"
         assert info.txt_record_value == "learnhouse-verify=token123"
         assert info.cname_record_host == "docs"
-        assert info.cname_record_value == f"test-org.{custom_domains_service.LEARNHOUSE_DOMAIN}"
+        assert info.cname_record_value == "test-org.platform.test"
         assert "DNS records" in info.instructions
 
     def test_helper_functions_cover_apex_domain_instructions(self):
-        info = get_verification_instructions("example.com", "token456", "org-slug")
+        with patch.object(custom_domains_service, "LEARNHOUSE_DOMAIN", "platform.test"):
+            info = get_verification_instructions("example.com", "token456", "org-slug")
 
         assert info.txt_record_host == "_learnhouse-verification"
         assert info.cname_record_host == "@"
-        assert info.cname_record_value == f"org-slug.{custom_domains_service.LEARNHOUSE_DOMAIN}"
+        assert info.cname_record_value == "org-slug.platform.test"
+
+    def test_platform_domain_default_is_not_a_foreign_host(self, monkeypatch):
+        """
+        The DEFAULT must not be a domain this deployment does not control.
+
+        This test exists because the other cases here patch LEARNHOUSE_DOMAIN
+        explicitly, so none of them ever exercise the fallback — a regression that
+        restored the upstream default would leave them all green. Verified by
+        mutation: reintroducing the old default fails only this test.
+
+        Reloads the module with the env var absent so the module-level default is
+        what actually gets evaluated.
+        """
+        import importlib
+
+        monkeypatch.delenv("LEARNHOUSE_DOMAIN", raising=False)
+        reloaded = importlib.reload(custom_domains_service)
+        try:
+            default = reloaded.LEARNHOUSE_DOMAIN
+            # Empty is correct: callers detect it and refuse to emit a CNAME.
+            assert default == "", (
+                "LEARNHOUSE_DOMAIN must default to empty, not to a host we do not "
+                f"control. Got {default!r}."
+            )
+        finally:
+            # Restore module state so later tests see the normal import.
+            importlib.reload(custom_domains_service)
+
+    def test_unconfigured_platform_domain_emits_no_cname_target(self):
+        """
+        With no platform domain set there is no correct CNAME target.
+
+        Emitting one anyway would hand the customer a record pointing at a host
+        this deployment does not control; they would publish it and then debug
+        their own DNS while the domain served someone else's platform or nothing
+        at all. So the instructions must say it is unconfigured instead.
+        """
+        with patch.object(custom_domains_service, "LEARNHOUSE_DOMAIN", ""):
+            info = get_verification_instructions("example.com", "token789", "org-slug")
+
+        assert info.cname_record_value == ""
+        assert "not configured" in info.instructions
+        # The verification record is still usable, so it must still be shown.
+        assert info.txt_record_value == "learnhouse-verify=token789"
 
 
 class TestAddCustomDomain:
