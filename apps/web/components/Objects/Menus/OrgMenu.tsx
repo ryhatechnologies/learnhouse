@@ -1,7 +1,6 @@
 'use client'
 import React, { useEffect, useState } from 'react'
 import CopilotBubble from '@components/Copilot/CopilotBubble'
-import Image from 'next/image'
 import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
 import { queryKeys } from '@/lib/query/keys'
@@ -160,12 +159,15 @@ export const OrgMenu = (props: any) => {
                   {org?.logo_image ? (
                     <img
                       src={`${getOrgLogoMediaDirectory(org.org_uuid, org?.logo_image)}`}
-                      alt="Learnhouse"
+                      // The org's own name, not a hardcoded product name: this
+                      // is the customer's logo, so announcing it as someone
+                      // else's brand is wrong for screen readers too.
+                      alt={org?.name ?? 'Organization logo'}
                       style={{ width: 'auto', height: '100%' }}
                       className="rounded-md"
                     />
                   ) : (
-                    <LearnHouseLogo logoFilter={colors.logoFilter} />
+                    <BrandWordmark name={org?.name ?? '[Brand Name]'} />
                   )}
                 </div>
               </Link>
@@ -556,14 +558,19 @@ const CopilotMenuButton = ({
   )
 }
 
-const LearnHouseLogo = ({ logoFilter }: { logoFilter: string }) => {
+/**
+ * Header fallback when an organisation has not uploaded its own logo.
+ *
+ * Renders the organisation name as text. It previously drew `/lrn-text.svg`,
+ * which is the upstream project's wordmark stored as vector paths — so a text
+ * search for the product name never surfaced it, and every org without a custom
+ * logo displayed another company's mark as though it were ours. That is a
+ * trademark problem, separate from the code licence.
+ */
+const BrandWordmark = ({ name }: { name: string }) => {
   return (
-    <Image
-      src="/lrn-text.svg"
-      alt="[Brand Name] logo"
-      width={133}
-      height={40}
-      style={{ height: 'auto', filter: logoFilter }}
-    />
+    <span className="px-1 text-lg font-extrabold tracking-tight whitespace-nowrap">
+      {name}
+    </span>
   )
 }
