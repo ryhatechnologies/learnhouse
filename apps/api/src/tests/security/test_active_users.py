@@ -39,6 +39,39 @@ def _mode(mode: str):
     return stack
 
 
+@pytest.fixture(autouse=True)
+def _no_org_config_cache():
+    """Read org config from the DB, never from the shared Redis cache.
+
+    `_get_org_config` is a Redis read-aside cache. Against a real Redis that
+    makes these tests order- and history-dependent: an earlier test writes
+    `org_cache:config:1` for a "standard" plan, and a later test that asserts the
+    no-config fallback ("free") reads the cached row instead and sees "standard".
+    The failure only appears on the second run of the day, or when the whole
+    suite runs, which is what made it look like an unrelated pre-existing bug.
+
+    These tests are about resolving plans and limits from database rows, so
+    bypassing the cache tests the intended behaviour rather than weakening it.
+    """
+    with patch(
+        "src.services.orgs.cache.get_cached_org_config", return_value=None
+    ), patch("src.services.orgs.cache.set_cached_org_config", return_value=None):
+        yield
+
+
+def _patch_no_redis():
+    """Force the no-Redis path so tests never touch a shared Redis instance.
+
+    `record_user_activity` guards its DB write with a Redis SETNX day-key. Against
+    a real Redis that guard is stateful across runs, which makes any test relying
+    on the write non-deterministic — it passes once per UTC day and fails after.
+    Returning None here takes the documented degrade-gracefully path instead.
+    """
+    return patch(
+        "src.services.security.activity.get_redis_client", return_value=None
+    )
+
+
 def _saas():
     return _mode("saas")
 
@@ -244,7 +277,14 @@ class TestRecordActivity:
         async def _spy_insert(*a, **k):
             called["db"] = True
 
-        with _mode("ee"), patch.object(activity, "_insert_activity_row", _spy_insert):
+        # get_redis_client must be patched. Unpatched, this reaches the real
+        # Redis, whose SETNX day-key guard returns False on any run after the
+        # first one on the same UTC date — so the DB insert is skipped and the
+        # assertion below fails. The test then poisons itself: run one passes and
+        # leaves the key behind, every later run that day fails.
+        with _mode("ee"), _patch_no_redis(), patch.object(
+            activity, "_insert_activity_row", _spy_insert
+        ):
             await activity.record_user_activity(1, org_id=ORG)
         assert called["db"] is True
 
@@ -266,8 +306,13 @@ class TestRecordActivity:
         async def _boom(*a, **k):
             raise RuntimeError("db down")
 
-        # Even if the DB insert path explodes, the caller must not see it.
-        with _saas(), patch.object(activity, "_insert_activity_row", _boom):
+        # Redis patched out for two reasons: this test must actually reach the
+        # insert for the assertion to mean anything (the SETNX guard would skip
+        # it on a repeat run), and it otherwise leaves a day-key behind in a
+        # shared Redis that breaks the sibling test above.
+        with _saas(), _patch_no_redis(), patch.object(
+            activity, "_insert_activity_row", _boom
+        ):
             await activity.record_user_activity(1, org_id=ORG)  # must not raise
 
 
