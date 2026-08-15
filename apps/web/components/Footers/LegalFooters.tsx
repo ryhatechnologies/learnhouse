@@ -6,15 +6,23 @@
 // CopyrightFooter — the "© {year} [Brand Name], Inc." line for app surfaces
 //                (the apex /home hub, the onboarding page, …).
 //
-// Legal pages live on the marketing/platform site, so links resolve via
-// getPlatformUrl() with a sensible public fallback.
+// Legal pages resolve via getPlatformUrl() when a marketing site is configured,
+// and otherwise fall back to LOCAL routes on this deployment.
+//
+// The fallback used to be the upstream project's own /terms and /privacy. That is
+// a genuine legal defect, not a cosmetic one: this footer states "you agree to
+// [Brand Name]'s Terms of Service" while linking to a different company's terms,
+// so a user accepting them would be agreeing to a contract we are not party to
+// and that says nothing about our service. Fail to our own routes instead — and
+// if those pages do not exist yet, a 404 is a visible problem we will fix, which
+// is far better than a silently wrong contract.
 import React from 'react'
 import Link from 'next/link'
 import { useTranslation } from 'react-i18next'
 import { getPlatformUrl } from '@services/config/config'
 
-const TERMS_URL = getPlatformUrl('/terms') || 'https://www.learnhouse.io/terms'
-const PRIVACY_URL = getPlatformUrl('/privacy') || 'https://www.learnhouse.io/privacy'
+const TERMS_URL = getPlatformUrl('/terms') || '/legal/terms'
+const PRIVACY_URL = getPlatformUrl('/privacy') || '/legal/privacy'
 
 export function AuthFooter({ className = '' }: { className?: string }) {
   const { t } = useTranslation()

@@ -84,6 +84,7 @@ import useAdminStatus from '@components/Hooks/useAdminStatus'
 import { useLHAnalytics, AnalyticsEvent } from '@services/analytics'
 import OnboardingSidebarBox from '@components/Dashboard/Onboarding/OnboardingSidebarBox'
 import { useOnboarding } from '@components/Hooks/useOnboarding'
+import { brandCommunityUrl, brandDocsUrl, brandLinkProps, brandWebsiteUrl } from '@/lib/brand'
 
 // Scattered night-sky starfield for the free-plan upgrade box. Fixed positions
 // (top/left %) so the constellation is stable across renders; `north` is the
@@ -1108,9 +1109,7 @@ function DashLeftMenu() {
                 <HoverMenuSeparator />
                 <HoverMenuItem asChild>
                   <a
-                    href="https://docs.learnhouse.app"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    {...brandLinkProps(brandDocsUrl())}
                     className="flex items-center gap-2 px-3 py-2 text-sm text-white/70 hover:text-white hover:bg-white/[0.08] cursor-pointer transition-colors"
                   >
                     <Book size={16} weight="fill" />
@@ -1119,26 +1118,27 @@ function DashLeftMenu() {
                 </HoverMenuItem>
                 <HoverMenuItem asChild>
                   <a
-                    href="https://learnhouse.app"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    {...brandLinkProps(brandWebsiteUrl())}
                     className="flex items-center gap-2 px-3 py-2 text-sm text-white/70 hover:text-white hover:bg-white/[0.08] cursor-pointer transition-colors"
                   >
                     <Globe size={16} weight="fill" />
                     <span>{t('common.help_menu.website')}</span>
                   </a>
                 </HoverMenuItem>
-                <HoverMenuItem asChild>
-                  <a
-                    href="https://discord.gg/learnhouse"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-2 px-3 py-2 text-sm text-white/70 hover:text-white hover:bg-white/[0.08] cursor-pointer transition-colors"
-                  >
-                    <DiscordIcon size={16} />
-                    <span>{t('common.help_menu.discord')}</span>
-                  </a>
-                </HoverMenuItem>
+                {/* Hidden unless a community URL is configured. This pointed at
+                    the upstream project's Discord, sending our users to ask
+                    maintainers who have never heard of us for support. */}
+                {brandCommunityUrl() !== null && (
+                  <HoverMenuItem asChild>
+                    <a
+                      {...brandLinkProps(brandCommunityUrl() as string)}
+                      className="flex items-center gap-2 px-3 py-2 text-sm text-white/70 hover:text-white hover:bg-white/[0.08] cursor-pointer transition-colors"
+                    >
+                      <DiscordIcon size={16} />
+                      <span>{t('common.help_menu.discord')}</span>
+                    </a>
+                  </HoverMenuItem>
+                )}
                 <HoverMenuSeparator />
                 <HoverMenuItem
                   onClick={() => setFeedbackModalOpen(true)}

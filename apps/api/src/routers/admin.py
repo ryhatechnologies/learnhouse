@@ -928,10 +928,17 @@ async def api_admin_issue_magic_link(
 def _support_url() -> str:
     """Return a support contact URL for the magic-link error page.
 
-    The old `{platform}/dashboard/support` path 404s (the platform dashboard is
-    gone on .io), so use a support mailto that can never break.
+    Reads `contact_email` from configuration rather than hardcoding an address.
+    This page is shown to real users when a magic link fails, so a hardcoded
+    upstream address silently routes our users' support replies to the original
+    project's inbox — they would be emailing a company that has never heard of
+    them, and we would never see the report.
+
+    A mailto rather than a dashboard path: it cannot 404 if routes change.
     """
-    return "mailto:hello@learnhouse.app"
+    from config.config import get_learnhouse_config
+
+    return f"mailto:{get_learnhouse_config().contact_email}"
 
 
 def _render_magic_link_error(title: str, message: str) -> HTMLResponse:

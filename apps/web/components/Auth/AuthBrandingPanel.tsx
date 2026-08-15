@@ -143,9 +143,12 @@ export default function AuthBrandingPanel({ org, welcomeText, title, subtitle }:
         <div className="relative z-10 flex flex-col h-full p-10">
           {/* Top bar with [Brand Name] lrn.svg logo - hidden for enterprise users
               and for the no-org apex panel (platform shows no logo on the image). */}
+          {/* Links to our own home. This previously pointed at the upstream
+              project's marketing site, so the logo on our own sign-in screen
+              navigated users away to a different company. */}
           {!isEnterprise && !noOrg && (
             <div className="login-topbar">
-              <Link prefetch href="https://learnhouse.app" target="_blank">
+              <Link prefetch href="/">
                 <img
                   src="/lrn.svg"
                   alt="[Brand Name]"

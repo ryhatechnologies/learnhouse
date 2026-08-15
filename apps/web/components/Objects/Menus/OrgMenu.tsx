@@ -48,6 +48,7 @@ import {
   TooltipTrigger,
 } from '@components/ui/tooltip'
 import { useLHAnalytics, AnalyticsEvent } from '@services/analytics'
+import { brandCommunityUrl, brandDocsUrl, brandLinkProps, brandWebsiteUrl } from '@/lib/brand'
 
 export const OrgMenu = (props: any) => {
   const orgslug = props.orgslug
@@ -315,9 +316,7 @@ export const OrgMenu = (props: any) => {
                     <DropdownMenuSeparator />
                     <DropdownMenuItem asChild>
                       <a
-                        href="https://docs.learnhouse.app"
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        {...brandLinkProps(brandDocsUrl())}
                         className="flex items-center gap-2"
                       >
                         <Book size={16} weight="fill" />
@@ -326,26 +325,26 @@ export const OrgMenu = (props: any) => {
                     </DropdownMenuItem>
                     <DropdownMenuItem asChild>
                       <a
-                        href="https://learnhouse.app"
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        {...brandLinkProps(brandWebsiteUrl())}
                         className="flex items-center gap-2"
                       >
                         <Globe size={16} weight="fill" />
                         <span>{t('common.help_menu.website')}</span>
                       </a>
                     </DropdownMenuItem>
-                    <DropdownMenuItem asChild>
-                      <a
-                        href="https://discord.gg/learnhouse"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-2"
-                      >
-                        <DiscordIcon size={16} />
-                        <span>{t('common.help_menu.discord')}</span>
-                      </a>
-                    </DropdownMenuItem>
+                    {/* Hidden unless a community URL is configured; this used
+                        to send our users to the upstream project's Discord. */}
+                    {brandCommunityUrl() !== null && (
+                      <DropdownMenuItem asChild>
+                        <a
+                          {...brandLinkProps(brandCommunityUrl() as string)}
+                          className="flex items-center gap-2"
+                        >
+                          <DiscordIcon size={16} />
+                          <span>{t('common.help_menu.discord')}</span>
+                        </a>
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       onClick={() => setFeedbackModalOpen(true)}

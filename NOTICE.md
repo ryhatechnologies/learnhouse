@@ -64,6 +64,53 @@ required.
 
 `PaymentOrgConfig.enabled` was left at `False` — see below.
 
+### 2026-08-15 — Removal of upstream-pointing links, assets and contact details
+
+The earlier rebrand replaced visible product-name *strings*, but a number of
+links, assets and contact addresses still pointed at the upstream project's own
+infrastructure. Those were not cosmetic leftovers — each one sent this
+deployment's users, email, or sales enquiries to a different organisation.
+Corrected:
+
+| Location | Was | Now |
+|---|---|---|
+| `apps/api/config/config.yaml` | `contact_email: hello@learnhouse.app` | configured address |
+| `apps/api/src/routers/admin.py` | hardcoded upstream `mailto:` on the magic-link error page | reads `contact_email` from config |
+| `components/Footers/LegalFooters.tsx` | terms/privacy fell back to upstream's legal pages | local `/legal/*` routes |
+| `components/Emails/LearnHouseEmail.tsx` | hotlinked upstream's logo from their server | configurable URL, brand-name text fallback |
+| `components/Objects/Watermark.tsx` | "made with" badge linking to upstream, drawing their wordmark | brand name text, links to our own home |
+| `Dashboard/Menus/*`, `Objects/Menus/OrgMenu.tsx` | docs / website / Discord links to upstream | `lib/brand.ts` helpers |
+| `Dashboard/Onboarding/OnboardingBar.tsx` | showcased upstream's own demo instances | removed |
+| `(hub)/**/Pricing*.tsx` | "contact sales" → upstream's sales page | configured contact URL |
+| `app/orgs/**/layout.tsx`, `Auth/AuthBrandingPanel.tsx` | logo linked off-site to upstream | links to our own home |
+
+Two of these were more than branding:
+
+- The **legal footer** asserted "you agree to [Brand Name]'s Terms of Service"
+  while linking to the upstream project's terms — a contract this operator is not
+  party to. New placeholder `/legal/terms` and `/legal/privacy` routes now back
+  that claim. They are explicitly marked non-final and `noindex`, and state that
+  paid enrolment is closed; binding terms and a DPDP-compliant privacy policy
+  require legal counsel, so drafting them here would have been worse than an
+  honest placeholder.
+- The **email wordmark** was hotlinked from the upstream server, so their logo
+  appeared in mail sent under this deployment's name, every open reported this
+  deployment's send volume to their infrastructure, and any change on their side
+  would retroactively break already-delivered mail.
+
+Note on `lrn-text.svg`: the wordmark it renders is vector paths, not text, so no
+string search for the product name finds it. Continuing to display another
+party's wordmark to represent this platform would be trademark infringement,
+which is a separate issue from the copyright licence — hence the replacement.
+
+New `apps/web/lib/brand.ts` centralises outbound brand links. Every value falls
+back to a **local** route rather than an external site, so an unconfigured
+deployment keeps users on-platform instead of promoting an unrelated product.
+
+Attribution for the underlying code is unchanged and remains where the licence
+requires it: `LICENSE` and this file. A promotional in-app badge is not a
+copyright notice.
+
 ### 2026-08-14 — Brand design tokens
 
 In `apps/web/styles/globals.css`, the `:root` and `.dark` HSL token blocks were

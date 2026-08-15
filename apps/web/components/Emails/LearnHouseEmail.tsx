@@ -46,7 +46,21 @@ export interface LearnHouseEmailProps {
   cta?: { label: string; href: string }
 }
 
-const LOGO_URL = 'https://www.learnhouse.io/learnhouse-dark.svg'
+/**
+ * Wordmark rendered in transactional email.
+ *
+ * This used to hotlink the upstream project's logo from their server, which was
+ * wrong three separate ways: their wordmark appeared in email sent under our
+ * name, every open by our users hit their infrastructure and told them our send
+ * volume, and if they ever moved or renamed that file every email we had already
+ * sent would render broken.
+ *
+ * Set NEXT_PUBLIC_BRAND_EMAIL_LOGO_URL to an absolute URL on a host we control.
+ * Email clients cannot resolve a relative path, so when it is unset we render
+ * the brand name as text instead — plain but always correct.
+ */
+const LOGO_URL = process.env.NEXT_PUBLIC_BRAND_EMAIL_LOGO_URL?.trim()
+const BRAND_NAME = process.env.NEXT_PUBLIC_BRAND_NAME?.trim() || '[Brand Name]'
 
 export function LearnHouseEmail({
   accentColor,
@@ -68,7 +82,13 @@ export function LearnHouseEmail({
           <div style={{ height: 6, backgroundColor: accentColor }} />
 
           <Section style={{ padding: '32px 40px 8px' }}>
-            <Img src={LOGO_URL} alt="[Brand Name]" height={28} style={{ marginBottom: 24 }} />
+            {LOGO_URL ? (
+              <Img src={LOGO_URL} alt={BRAND_NAME} height={28} style={{ marginBottom: 24 }} />
+            ) : (
+              <Text style={{ fontSize: 18, fontWeight: 800, color: '#171717', margin: '0 0 24px' }}>
+                {BRAND_NAME}
+              </Text>
+            )}
             <Heading style={{ fontSize: 24, fontWeight: 800, color: '#171717', margin: '0 0 8px', lineHeight: 1.25 }}>
               {heading}
             </Heading>

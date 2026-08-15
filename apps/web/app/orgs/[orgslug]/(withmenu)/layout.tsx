@@ -38,8 +38,11 @@ function OrgFooter() {
     <footer className="w-full py-8 mt-12">
       <div className="flex flex-col items-center justify-center space-y-4">
         {footerText && <p className="text-sm text-gray-500">{footerText}</p>}
+        {/* Watermark links to our own home, not to an external site. It used to
+            point at the upstream project's marketing page, which sent our
+            learners off-platform to a company they have no relationship with. */}
         {showWatermark && (
-          <Link href="https://learnhouse.app" target="_blank" rel="noopener noreferrer">
+          <Link href="/">
             <Image
               src="/lrn.svg"
               alt="[Brand Name]"
