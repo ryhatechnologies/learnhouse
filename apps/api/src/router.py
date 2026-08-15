@@ -30,6 +30,7 @@ from src.routers.communities import communities as communities_router_module
 from src.routers.communities import discussions as discussions_router_module
 from src.routers import reviews as reviews_router_module
 from src.routers import commerce as commerce_router_module
+from src.routers import superadmin_orgs as superadmin_orgs_router_module
 from src.routers.courses.activities import activities, blocks
 from src.routers.podcasts import podcasts as podcasts_router_module
 from src.routers.podcasts import episodes as episodes_router_module
@@ -199,6 +200,16 @@ v1_router.include_router(
     admin_router_module.router,
     prefix="/admin",
     tags=["admin"],
+)
+# Platform-wide organization administration. Every route carries
+# Depends(require_superadmin) at the router level, so these are cross-tenant by
+# design and are NOT org-scoped like the rest of the API — see the module
+# docstring. Mounted here to back the existing /admin/organizations console,
+# which was calling these paths before they existed.
+v1_router.include_router(
+    superadmin_orgs_router_module.router,
+    prefix="/superadmin",
+    tags=["superadmin"],
 )
 v1_router.include_router(courses.router, prefix="/courses", tags=["courses"])
 v1_router.include_router(
