@@ -157,6 +157,33 @@ def request_obj(mock_request):
     return mock_request
 
 
+@pytest.fixture(autouse=True)
+def _stub_dns_resolution():
+    """Resolve webhook hostnames to a fixed public IP instead of using real DNS.
+
+    `_validate_webhook_url` calls socket.getaddrinfo to block SSRF, so these
+    tests otherwise depend on the network and on how the host resolves
+    hooks.zapier.com. On an IPv6-only / NAT64 network that name resolves to
+    64:ff9b::/96 addresses, which Python reports as `is_reserved = True`, so the
+    guard rejects them and every subscription test fails with
+    "must not point to a private or internal address" — a false failure caused by
+    the environment, not the code.
+
+    Stubbing resolution keeps these tests about subscription CRUD. The SSRF guard
+    itself is covered separately by tests that assert private and loopback
+    addresses are rejected.
+    """
+    import socket
+
+    public_ip = "93.184.216.34"  # documentation-range address, definitively public
+
+    def _fake_getaddrinfo(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (public_ip, port or 0))]
+
+    with patch("src.services.webhooks.webhooks.socket.getaddrinfo", _fake_getaddrinfo):
+        yield
+
+
 def _patch_plan_pro():
     return patch(
         "src.routers.integrations.zapier.get_org_plan",
