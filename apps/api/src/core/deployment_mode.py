@@ -21,9 +21,21 @@ logger = logging.getLogger(__name__)
 
 DeploymentMode = Literal['saas', 'oss', 'ee']
 
-# Features blocked in OSS mode but available in EE and plan-gated in SaaS
+# Features blocked in OSS mode because their implementation is NOT in this tree.
+#
+# `audit_logs` and `analytics_advanced` were removed from this set: both are fully
+# implemented here (routers/audit.py + services/audit/ = 1,922 lines;
+# routers/analytics.py + services/analytics/ = 2,472 lines) and were being refused
+# with a 403 purely because their names appeared in this frozenset. Gating working
+# code that ships in the same repository serves no one — a self-hosted operator
+# could read the implementation but not call it.
+#
+# The three that remain genuinely have no backend here: there is no sso, scorm or
+# payments router anywhere in src/routers/, so removing their gate would turn a
+# clear 403 ("Enterprise Edition required") into a confusing 404. They stay listed
+# until an implementation exists to unblock.
 EE_ONLY_FEATURES: frozenset[str] = frozenset({
-    'sso', 'audit_logs', 'payments', 'analytics_advanced', 'scorm'
+    'sso', 'payments', 'scorm'
 })
 
 

@@ -96,3 +96,25 @@ def test_empty_ee_dir_does_not_count_as_ee_available(tmp_path, monkeypatch):
 
     (tmp_path / "ee" / "hooks.py").write_text("")
     assert is_ee_available() is True
+
+
+def test_ee_only_features_lists_only_features_with_no_implementation():
+    """The gate must list ONLY features whose code is absent from this tree.
+
+    Every other test that touches EE_ONLY_FEATURES patches it, so none of them
+    exercise the real set — a regression that re-added a working feature would
+    leave them all green. This asserts the actual frozenset.
+
+    audit_logs and analytics_advanced are deliberately absent: both are fully
+    implemented here (routers/audit.py + services/audit/, routers/analytics.py +
+    services/analytics/), so gating them refused code that ships in the same
+    repository. sso, scorm and payments have no router in src/routers/ at all, so
+    they stay gated — a clear 403 beats the 404 that removing the gate would give.
+    """
+    from src.core.deployment_mode import EE_ONLY_FEATURES
+
+    assert EE_ONLY_FEATURES == frozenset({"sso", "payments", "scorm"})
+    for enabled in ("audit_logs", "analytics_advanced"):
+        assert enabled not in EE_ONLY_FEATURES, (
+            f"{enabled} is implemented in this tree and must not be gated"
+        )
