@@ -278,7 +278,10 @@ async def api_create_organization(
         description=payload.description,
         logo_image="",
         thumbnail_image="",
-        previous_slugs="",
+        # No `previous_slugs`: that column exists on neither the Organization
+        # model nor the live table. Passing it was silently accepted by SQLModel
+        # (unknown kwargs are dropped) so the unit tests never noticed, but it is
+        # removed here to keep the insert honest about the real schema.
         org_uuid=f"org_{uuid4()}",
         creation_date=now,
         update_date=now,
