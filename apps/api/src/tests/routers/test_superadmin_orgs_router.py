@@ -13,6 +13,7 @@ console rendering blanks rather than failing loudly.
 """
 
 from datetime import datetime
+import json
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -24,9 +25,9 @@ from src.db.courses.courses import Course
 from src.db.organization_config import OrganizationConfig
 from src.db.organizations import Organization
 from src.db.user_organizations import UserOrganization
-from src.db.users import User
+from src.db.users import APITokenUser, AnonymousUser, SuperadminAPITokenUser, User
 from src.routers.superadmin_orgs import router as superadmin_router
-from src.security.superadmin import require_superadmin
+from src.security.superadmin import _get_current_user_lazy, require_superadmin
 
 
 def _now() -> str:
@@ -146,6 +147,7 @@ class TestListOrganizations:
             "creation_date",
             "user_count",
             "course_count",
+            "explore",
         ):
             assert field in row, field
 
@@ -228,6 +230,7 @@ class TestOrganizationDetail:
         response = await client.get(f"/api/v1/superadmin/organizations/{org.id}")
         assert response.status_code == 200
         assert response.json()["slug"] == org.slug
+        assert response.json()["explore"] is bool(org.explore)
 
     async def test_unknown_org_is_404_not_500(self, client):
         response = await client.get("/api/v1/superadmin/organizations/999999")
@@ -349,6 +352,239 @@ class TestOrganizationCourses:
         uuids = {i["course_uuid"] for i in response.json()["items"]}
         assert course.course_uuid in uuids
         assert "course_other_1" not in uuids
+
+
+class TestEmergencyMarketplaceControls:
+    async def test_non_superadmin_principals_cannot_invoke_actions(
+        self, db, org, course, anonymous_user, regular_user, admin_user
+    ):
+        org.explore = True
+        course.public = True
+        course.published = True
+        db.add(org)
+        db.add(course)
+        await db.commit()
+
+        application = FastAPI()
+        application.include_router(superadmin_router, prefix="/api/v1/superadmin")
+        application.dependency_overrides[get_db_session] = lambda: db
+        principals = [
+            (anonymous_user, 401),
+            (regular_user, 403),
+            (admin_user, 403),
+            (APITokenUser(org_id=org.id, created_by_user_id=admin_user.id), 403),
+        ]
+        paths_and_payloads = [
+            (
+                f"/api/v1/superadmin/organizations/{org.id}/marketplace/emergency-delist",
+                {"explore": False, "reason": "Safety incident"},
+            ),
+            (
+                f"/api/v1/superadmin/organizations/{org.id}/courses/{course.id}/emergency-delist",
+                {"public": False, "reason": "Safety incident"},
+            ),
+        ]
+
+        async with AsyncClient(
+            transport=ASGITransport(app=application), base_url="http://test"
+        ) as denied_client:
+            for principal, expected_status in principals:
+                application.dependency_overrides[_get_current_user_lazy] = (
+                    lambda principal=principal: principal
+                )
+                for path, payload in paths_and_payloads:
+                    response = await denied_client.post(path, json=payload)
+                    assert response.status_code == expected_status, (
+                        type(principal).__name__,
+                        path,
+                        response.text,
+                    )
+
+        await db.refresh(org)
+        await db.refresh(course)
+        assert org.explore is True
+        assert course.public is True
+        assert course.published is True
+        application.dependency_overrides.clear()
+
+    async def test_superadmin_delists_org_and_cannot_forge_opt_in(
+        self, client, db, org, caplog
+    ):
+        org.explore = True
+        db.add(org)
+        await db.commit()
+
+        with caplog.at_level("WARNING", logger="src.routers.superadmin_orgs"):
+            response = await client.post(
+                f"/api/v1/superadmin/organizations/{org.id}/marketplace/emergency-delist",
+                json={"explore": False, "reason": "  Legal takedown request  "},
+            )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["explore"] is False
+        assert body["reason"] == "Legal takedown request"
+        assert body["audit_channel"] == "structured_application_log"
+        assert body["operation_id"].startswith("marketplace_")
+        assert "organization_emergency_delisted" in caplog.text
+        assert "Legal takedown request" in caplog.text
+
+        await db.refresh(org)
+        assert org.explore is False
+
+        forged = await client.post(
+            f"/api/v1/superadmin/organizations/{org.id}/marketplace/emergency-delist",
+            json={"explore": True, "reason": "Forge consent"},
+        )
+        assert forged.status_code == 422
+        await db.refresh(org)
+        assert org.explore is False
+
+    async def test_superadmin_delists_course_from_public_visibility_only(
+        self, client, db, org, course, caplog
+    ):
+        course.public = True
+        course.published = True
+        db.add(course)
+        await db.commit()
+
+        with caplog.at_level("WARNING", logger="src.routers.superadmin_orgs"):
+            response = await client.post(
+                f"/api/v1/superadmin/organizations/{org.id}/courses/{course.id}/emergency-delist",
+                json={"public": False, "reason": "Marketplace safety review"},
+            )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["public"] is False
+        assert body["published"] is True
+        assert body["audit_channel"] == "structured_application_log"
+
+        log_record = next(
+            record
+            for record in caplog.records
+            if "course_emergency_delisted" in record.getMessage()
+        )
+        event = json.loads(
+            log_record.getMessage().removeprefix("marketplace_emergency_action ")
+        )
+        assert event["action"] == "course_emergency_delisted"
+        assert event["reason"] == "Marketplace safety review"
+        assert event["target_id"] == course.id
+        assert event["target_uuid"] == course.course_uuid
+        assert event["previous_state"] == {"public": True, "published": True}
+        assert event["resulting_state"] == {"public": False, "published": True}
+
+        await db.refresh(course)
+        assert course.public is False
+        assert course.published is True, "publication is tenant-managed and preserved"
+        publicly_visible = (
+            await db.execute(
+                select(Course).where(
+                    Course.id == course.id,
+                    Course.public.is_(True),
+                    Course.published.is_(True),
+                )
+            )
+        ).scalars().first()
+        assert publicly_visible is None
+
+        forged = await client.post(
+            f"/api/v1/superadmin/organizations/{org.id}/courses/{course.id}/emergency-delist",
+            json={"public": True, "reason": "Forge publication"},
+        )
+        assert forged.status_code == 422
+        await db.refresh(course)
+        assert course.public is False
+        assert course.published is True
+
+    async def test_structured_log_identifies_superadmin_api_token(
+        self, app, client, db, org, caplog
+    ):
+        org.explore = True
+        db.add(org)
+        await db.commit()
+        token = SuperadminAPITokenUser(
+            id=81,
+            user_uuid="satoken_emergency_81",
+            token_name="Incident response token",
+            created_by_user_id=1,
+        )
+        app.dependency_overrides[require_superadmin] = lambda: token
+
+        with caplog.at_level("WARNING", logger="src.routers.superadmin_orgs"):
+            response = await client.post(
+                f"/api/v1/superadmin/organizations/{org.id}/marketplace/emergency-delist",
+                json={"explore": False, "reason": "Token-attributed incident"},
+            )
+        assert response.status_code == 200
+        record = next(
+            record
+            for record in caplog.records
+            if "organization_emergency_delisted" in record.getMessage()
+        )
+        event = json.loads(
+            record.getMessage().removeprefix("marketplace_emergency_action ")
+        )
+        assert event["actor_type"] == "SuperadminAPITokenUser"
+        assert event["actor_user_id"] == 1
+        assert event["actor_credential"] == {
+            "id": 81,
+            "uuid": "satoken_emergency_81",
+            "name": "Incident response token",
+        }
+
+    @pytest.mark.parametrize(
+        ("path_suffix", "payload"),
+        [
+            ("marketplace/emergency-delist", {"explore": False, "reason": "   "}),
+            (
+                "courses/1/emergency-delist",
+                {"public": False, "reason": "\n\t"},
+            ),
+        ],
+    )
+    async def test_blank_reasons_are_rejected(
+        self, client, org, path_suffix, payload
+    ):
+        response = await client.post(
+            f"/api/v1/superadmin/organizations/{org.id}/{path_suffix}",
+            json=payload,
+        )
+        assert response.status_code == 422
+
+    async def test_reason_length_is_bounded(self, client, org):
+        response = await client.post(
+            f"/api/v1/superadmin/organizations/{org.id}/marketplace/emergency-delist",
+            json={"explore": False, "reason": "x" * 501},
+        )
+        assert response.status_code == 422
+
+    async def test_unknown_resources_are_404(self, client, org):
+        missing_org = await client.post(
+            "/api/v1/superadmin/organizations/999999/marketplace/emergency-delist",
+            json={"explore": False, "reason": "Missing organization"},
+        )
+        assert missing_org.status_code == 404
+
+        missing_course = await client.post(
+            f"/api/v1/superadmin/organizations/{org.id}/courses/999999/emergency-delist",
+            json={"public": False, "reason": "Missing course"},
+        )
+        assert missing_course.status_code == 404
+
+    async def test_foreign_org_scope_cannot_alter_course(
+        self, client, db, other_org, course
+    ):
+        course.public = True
+        db.add(course)
+        await db.commit()
+
+        response = await client.post(
+            f"/api/v1/superadmin/organizations/{other_org.id}/courses/{course.id}/emergency-delist",
+            json={"public": False, "reason": "Wrong tenant target"},
+        )
+        assert response.status_code == 404
+        await db.refresh(course)
+        assert course.public is True
 
 
 class TestOrganizationSettingsAndToggles:
