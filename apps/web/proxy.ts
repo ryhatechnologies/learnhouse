@@ -297,8 +297,18 @@ export default async function proxy(req: NextRequest) {
   }
 
   // -------------------------------------------------------------------------
-  // 2. Standard out-of-org paths (root hub)
+  // 2. Standard out-of-org paths (root hub and public marketplace)
   //
+  //    Public creator profiles are standalone anonymous pages. Keep them out of
+  //    the tenant catch-all so `/creators/:username` resolves to app/creators
+  //    rather than app/orgs/:slug/creators.
+  // -------------------------------------------------------------------------
+  if (pathname === '/creators' || pathname.startsWith('/creators/')) {
+    const response = NextResponse.next()
+    setInstanceCookies(response, instance)
+    return response
+  }
+
   //    These render at the apex/root and must NEVER fall into the tenant
   //    catch-all (which would rewrite them to /orgs/{slug}/...). `/home` is the
   //    org picker and works in every tenancy. The rest form the central

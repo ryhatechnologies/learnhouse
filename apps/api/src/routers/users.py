@@ -19,6 +19,7 @@ from src.services.orgs.orgs import get_org_join_mechanism
 from src.security.auth import get_current_user, get_authenticated_user
 from src.core.events.database import get_db_session
 from src.db.courses.courses import CourseRead
+from src.db.public_profiles import PublicCreatorProfile
 
 from src.db.users import (
     AnonymousUser,
@@ -30,6 +31,7 @@ from src.db.users import (
     UserUpdate,
     UserUpdatePassword,
 )
+from src.services.users.public_profiles import get_public_creator_profile
 from src.services.users.users import (
     authorize_user_action,
     create_user,
@@ -290,6 +292,42 @@ async def api_create_user_without_org(
     Create User
     """
     return await create_user_without_org(request, db_session, current_user, user_object)
+
+
+@router.get(
+    "/public/creators/{identifier}",
+    response_model=PublicCreatorProfile,
+    response_model_exclude_none=False,
+    tags=["users", "marketplace"],
+    summary="Get a public creator profile",
+    description=(
+        "Return an anonymous-safe creator identity and their globally eligible "
+        "courses. Creators without active authorship of an explore-enabled, "
+        "public, published course are not discoverable."
+    ),
+    responses={
+        200: {"description": "Allowlisted public creator profile."},
+        404: {"description": "Creator is absent or not publicly eligible."},
+    },
+)
+async def api_get_public_creator_profile(
+    *,
+    db_session: AsyncSession = Depends(get_db_session),
+    identifier: str,
+    page: int = Query(default=1, ge=1, description="Course page number"),
+    limit: int = Query(
+        default=12,
+        ge=1,
+        le=50,
+        description="Courses per page (max 50)",
+    ),
+) -> PublicCreatorProfile:
+    return await get_public_creator_profile(
+        db_session,
+        identifier,
+        page=page,
+        limit=limit,
+    )
 
 
 @router.get(
