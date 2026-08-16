@@ -65,7 +65,7 @@ class TestGetCoursesForAnOrgExplore:
         await _set_explore(db, org)
 
         result = await get_courses_for_an_org_explore(
-            mock_request, db, org_slug=org.slug
+            mock_request, db, org_uuid=org.org_uuid
         )
         assert result.total == 1
         assert result.items[0].name == "Test Course"
@@ -74,7 +74,7 @@ class TestGetCoursesForAnOrgExplore:
     async def test_raises_404_for_unknown_org(self, mock_request, db):
         with pytest.raises(HTTPException) as exc:
             await get_courses_for_an_org_explore(
-                mock_request, db, org_slug="nonexistent-slug"
+                mock_request, db, org_uuid="nonexistent-uuid"
             )
         assert exc.value.status_code == 404
 
@@ -82,7 +82,7 @@ class TestGetCoursesForAnOrgExplore:
     async def test_raises_404_for_opted_out_org(self, mock_request, db, org):
         with pytest.raises(HTTPException) as exc:
             await get_courses_for_an_org_explore(
-                mock_request, db, org_slug=org.slug
+                mock_request, db, org_uuid=org.org_uuid
             )
         assert exc.value.status_code == 404
 
@@ -91,7 +91,7 @@ class TestGetCoursesForAnOrgExplore:
         await _set_explore(db, org)
 
         result = await get_courses_for_an_org_explore(
-            mock_request, db, org_slug=org.slug
+            mock_request, db, org_uuid=org.org_uuid
         )
         assert result.items == []
         assert result.total == 0

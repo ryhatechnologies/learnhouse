@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from src.core.events.database import get_db_session
@@ -63,18 +63,40 @@ async def api_get_organizations_for_explore(
 
 
 @router.get(
-    "/organizations/{org_slug}/courses",
+    "/organizations/search",
+    response_model=ExplorePage[ExploreOrganizationRead],
+)
+async def api_search_organizations_for_explore(
+    request: Request,
+    query: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    search: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    page: int = Query(default=1, ge=1, le=10_000),
+    limit: int = Query(default=10, ge=1, le=50),
+    label: Optional[str] = Query(default=None, max_length=100),
+    salt: str = Query(default="", max_length=100),
+    db_session: AsyncSession = Depends(get_db_session),
+) -> ExplorePage[ExploreOrganizationRead]:
+    search_query = query or search
+    if search_query is None:
+        raise HTTPException(status_code=422, detail="query is required")
+    return await search_orgs_for_explore(
+        request, db_session, search_query, label, page, limit, salt
+    )
+
+
+@router.get(
+    "/organizations/{org_uuid}/courses",
     response_model=ExplorePage[ExploreCourseRead],
 )
 async def api_get_courses_for_an_org_explore(
     request: Request,
-    org_slug: str = Path(min_length=1, max_length=100),
+    org_uuid: str = Path(min_length=1, max_length=100),
     page: int = Query(default=1, ge=1, le=10_000),
     limit: int = Query(default=30, ge=1, le=50),
     db_session: AsyncSession = Depends(get_db_session),
 ) -> ExplorePage[ExploreCourseRead]:
     return await get_courses_for_an_org_explore(
-        request, db_session, org_slug, page, limit
+        request, db_session, org_uuid, page, limit
     )
 
 

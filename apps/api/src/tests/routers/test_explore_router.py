@@ -72,16 +72,49 @@ class TestExploreRouter:
         assert listing.status_code == 200
         assert listing.json()["total"] == 1
         assert profile.status_code == 200
-        org_slug = profile.json()["slug"]
-        assert org_slug == org.slug
-        assert "email" not in profile.json()
-        assert "scripts" not in profile.json()
+        expected_keys = {
+            "name",
+            "slug",
+            "org_uuid",
+            "description",
+            "about",
+            "socials",
+            "links",
+            "logo_image",
+            "thumbnail_image",
+            "label",
+        }
+        assert set(listing.json()["items"][0]) == expected_keys
+        profile_body = profile.json()
+        assert set(profile_body) == expected_keys
+        assert profile_body["slug"] == org.slug
+        org_uuid = profile_body["org_uuid"]
+        assert org_uuid == org.org_uuid
 
         courses = await explore_client.get(
-            f"/api/v1/explore/organizations/{org_slug}/courses"
+            f"/api/v1/explore/organizations/{org_uuid}/courses"
         )
         assert courses.status_code == 200
         assert courses.json()["items"] == []
+
+    async def test_compatibility_organization_search_precedes_dynamic_routes(
+        self, explore_client, db, org
+    ):
+        await _opt_in(db, org)
+
+        query_response = await explore_client.get(
+            "/api/v1/explore/organizations/search",
+            params={"query": "Test Org"},
+        )
+        search_response = await explore_client.get(
+            "/api/v1/explore/organizations/search",
+            params={"search": "Test Org"},
+        )
+
+        assert query_response.status_code == 200
+        assert search_response.status_code == 200
+        assert query_response.json()["items"][0]["org_uuid"] == org.org_uuid
+        assert search_response.json()["items"][0]["org_uuid"] == org.org_uuid
 
     @pytest.mark.parametrize(
         ("path", "params"),
@@ -91,6 +124,7 @@ class TestExploreRouter:
             ("/api/v1/explore/courses", {"search": ""}),
             ("/api/v1/explore/organizations", {"page": 10_001}),
             ("/api/v1/explore/organizations", {"label": "x" * 101}),
+            ("/api/v1/explore/organizations/search", {}),
         ],
     )
     async def test_query_parameters_are_bounded(self, explore_client, path, params):
@@ -105,7 +139,8 @@ class TestExploreRouter:
             "/api/v1/explore/courses",
             "/api/v1/explore/courses/{course_uuid}",
             "/api/v1/explore/organizations",
-            "/api/v1/explore/organizations/{org_slug}/courses",
+            "/api/v1/explore/organizations/search",
+            "/api/v1/explore/organizations/{org_uuid}/courses",
             "/api/v1/explore/organizations/{org_slug}",
         }
         assert expected <= paths.keys()

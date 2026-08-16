@@ -191,7 +191,7 @@ class TestPublicCatalogVisibility:
             f"/api/v1/explore/organizations/{hidden_org.slug}"
         )
         org_courses = await catalog_client.get(
-            f"/api/v1/explore/organizations/{hidden_org.slug}/courses"
+            f"/api/v1/explore/organizations/{hidden_org.org_uuid}/courses"
         )
         assert profile.status_code == 404
         assert org_courses.status_code == 404
@@ -213,7 +213,7 @@ class TestPublicCatalogVisibility:
     ):
         org = visibility_matrix["visible_org"]
         response = await catalog_client.get(
-            f"/api/v1/explore/organizations/{org.slug}/courses"
+            f"/api/v1/explore/organizations/{org.org_uuid}/courses"
         )
 
         assert response.status_code == 200
@@ -278,6 +278,7 @@ class TestPublicCatalogSerialization:
         assert set(body["organization"]) == {
             "name",
             "slug",
+            "org_uuid",
             "description",
             "about",
             "socials",

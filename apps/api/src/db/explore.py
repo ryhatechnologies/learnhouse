@@ -22,6 +22,7 @@ class ExploreOrganizationRead(BaseModel):
 
     name: str
     slug: str
+    org_uuid: str
     description: Optional[str] = None
     about: Optional[str] = None
     socials: Optional[dict] = None

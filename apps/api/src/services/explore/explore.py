@@ -206,14 +206,14 @@ async def get_orgs_for_explore(
 async def get_courses_for_an_org_explore(
     request: Request,
     db_session: AsyncSession,
-    org_slug: str,
+    org_uuid: str,
     page: int = 1,
     limit: int = 30,
 ) -> ExplorePage[ExploreCourseRead]:
     org = (
         await db_session.execute(
             select(Organization).where(
-                Organization.slug == org_slug,
+                Organization.org_uuid == org_uuid,
                 Organization.explore.is_(True),
             )
         )
