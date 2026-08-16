@@ -330,7 +330,21 @@ export default async function proxy(req: NextRequest) {
   }
 
   // -------------------------------------------------------------------------
-  // 3. Auth pages — resolve tenant for cookie context, rewrite to /auth
+  // 3. Public marketplace — apex route, never tenant-scoped.
+  //
+  //    Explore reads narrow cross-organization DTOs and must not inherit an
+  //    organization from the host/cookie resolver. Keep this check narrowly
+  //    scoped to the route and descendants so unrelated tenant paths continue
+  //    through the existing resolver below.
+  // -------------------------------------------------------------------------
+  if (pathname === '/explore' || pathname.startsWith('/explore/')) {
+    const response = NextResponse.rewrite(new URL(`${pathname}${search}`, req.url))
+    setInstanceCookies(response, instance)
+    return response
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. Auth pages — resolve tenant for cookie context, rewrite to /auth
   // -------------------------------------------------------------------------
   const authPaths = ['/login', '/signup', '/reset', '/forgot', '/verify-email']
   if (authPaths.includes(pathname)) {
