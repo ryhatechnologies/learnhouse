@@ -30,6 +30,7 @@ from src.routers.communities import communities as communities_router_module
 from src.routers.communities import discussions as discussions_router_module
 from src.routers import reviews as reviews_router_module
 from src.routers import commerce as commerce_router_module
+from src.routers import explore as explore_router_module
 from src.routers import superadmin_orgs as superadmin_orgs_router_module
 from src.routers.courses.activities import activities, blocks
 from src.routers.podcasts import podcasts as podcasts_router_module
@@ -219,6 +220,13 @@ v1_router.include_router(
     dependencies=[Depends(require_authenticated_user)]
 )
 v1_router.include_router(search.router, prefix="/search", tags=["search"])
+# Anonymous marketplace discovery. The explore service applies its own strict
+# organization/course visibility predicate and returns allowlisted public DTOs.
+v1_router.include_router(
+    explore_router_module.router,
+    prefix="/explore",
+    tags=["explore"],
+)
 v1_router.include_router(
     assignments.router,
     prefix="/assignments",
