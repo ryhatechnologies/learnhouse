@@ -43,9 +43,13 @@ from src.db.organization_config import OrganizationConfig
 from src.db.organizations import Organization, OrganizationUpdate
 from src.db.reviews.reviews import (
     CourseReview,
+    CourseReviewCreate,
     CourseReviewStatusEnum,
+    CourseReviewUpdate,
     ReviewVote,
 )
+from src.db.trail_runs import TrailRun
+from src.db.trails import Trail
 from src.db.usergroup_user import UserGroupUser
 from src.db.usergroups import UserGroup
 from src.db.user_organizations import UserOrganization
@@ -255,7 +259,12 @@ class TestReviewsCrossTenant:
     @pytest.fixture
     async def review_in_b(self, db, tenants):
         course = await _mk_course(
-            db, cid=310, org_id=tenants.org_b.id, uuid="course_b_reviews"
+            db,
+            cid=310,
+            org_id=tenants.org_b.id,
+            uuid="course_b_reviews",
+            public=True,
+            published=True,
         )
         review = await _mk_review(
             db,
@@ -334,30 +343,210 @@ class TestReviewsCrossTenant:
             status=CourseReviewStatusEnum.REMOVED,
         )
 
-        foreign = await list_reviews_for_course(
-            mock_request, course.course_uuid, tenants.a_admin, db
-        )
-        assert foreign.total == 0
-        assert foreign.reviews == []
+        with pytest.raises(HTTPException) as exc:
+            await list_reviews_for_course(
+                mock_request, course.course_uuid, tenants.a_admin, db
+            )
+        assert exc.value.status_code == 404
 
         native = await list_reviews_for_course(
             mock_request, course.course_uuid, tenants.b_admin, db
         )
         assert native.total == 1, "the owning org's admin must still see it"
 
+    async def test_org_token_cannot_use_creator_admin_rights_outside_token_org(
+        self, db, mock_request, tenants
+    ):
+        """A token stays bound to its org even if its creator admins another org."""
+        from src.services.reviews.reviews import list_reviews_for_course
+
+        course = await _mk_course(
+            db,
+            cid=313,
+            org_id=tenants.org_b.id,
+            uuid="course_b_hidden_from_a_token",
+            public=False,
+            published=False,
+        )
+        await _mk_review(
+            db,
+            rid=313,
+            org_id=tenants.org_b.id,
+            course_id=course.id,
+            user_id=tenants.b_member.id,
+            uuid="review_b_hidden_from_a_token",
+        )
+        token_bound_to_a = APITokenUser(
+            id=313,
+            org_id=tenants.org_a.id,
+            created_by_user_id=tenants.b_admin.id,
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            await list_reviews_for_course(
+                mock_request, course.course_uuid, token_bound_to_a, db
+            )
+        assert exc.value.status_code == 404
+        assert exc.value.detail == "Course not found"
+
+    async def test_org_token_cannot_mutate_reviews_outside_token_org(
+        self, db, mock_request, tenants, review_in_b
+    ):
+        """UUID-only review routes enforce the token's org before user rights."""
+        from src.db.resource_authors import (
+            ResourceAuthor,
+            ResourceAuthorshipEnum,
+            ResourceAuthorshipStatusEnum,
+        )
+        from src.services.reviews.reviews import (
+            delete_review,
+            moderate_review,
+            report_review,
+            respond_to_review,
+            update_review,
+        )
+
+        # Both users legitimately belong to A and B, so their A-bound tokens are
+        # plausible and their underlying B user rights would otherwise authorize.
+        await _attach(db, user_id=tenants.b_member.id, org_id=tenants.org_a.id, role_id=4)
+        await _attach(db, user_id=tenants.b_admin.id, org_id=tenants.org_a.id, role_id=1)
+        course_uuid = (
+            await db.execute(
+                Course.__table__.select().where(Course.id == review_in_b.course_id)
+            )
+        ).first().course_uuid
+        db.add(
+            ResourceAuthor(
+                resource_uuid=course_uuid,
+                user_id=tenants.b_admin.id,
+                authorship=ResourceAuthorshipEnum.CREATOR,
+                authorship_status=ResourceAuthorshipStatusEnum.ACTIVE,
+                creation_date=_NOW,
+                update_date=_NOW,
+            )
+        )
+        await db.commit()
+
+        author_token = APITokenUser(
+            id=314,
+            org_id=tenants.org_a.id,
+            created_by_user_id=tenants.b_member.id,
+        )
+        admin_token = APITokenUser(
+            id=315,
+            org_id=tenants.org_a.id,
+            created_by_user_id=tenants.b_admin.id,
+        )
+        operations = (
+            lambda: update_review(
+                mock_request,
+                review_in_b.review_uuid,
+                CourseReviewUpdate(rating=1),
+                author_token,
+                db,
+            ),
+            lambda: delete_review(
+                mock_request, review_in_b.review_uuid, author_token, db
+            ),
+            lambda: report_review(
+                mock_request, review_in_b.review_uuid, author_token, db
+            ),
+            lambda: respond_to_review(
+                mock_request,
+                review_in_b.review_uuid,
+                "Cross-org token response",
+                admin_token,
+                db,
+            ),
+            lambda: moderate_review(
+                mock_request,
+                review_in_b.review_uuid,
+                CourseReviewStatusEnum.REMOVED,
+                admin_token,
+                db,
+            ),
+        )
+
+        for operation in operations:
+            with pytest.raises(HTTPException) as exc:
+                await operation()
+            assert exc.value.status_code == 404
+            assert exc.value.detail == "Review not found"
+
+        await db.refresh(review_in_b)
+        assert review_in_b.rating == 5
+        assert review_in_b.status == CourseReviewStatusEnum.VISIBLE
+        assert review_in_b.creator_response is None
+
+    async def test_org_token_cannot_create_review_outside_token_org(
+        self, db, mock_request, tenants, review_in_b
+    ):
+        """Enrollment in B does not let an A-bound token write into B."""
+        from src.services.reviews.reviews import create_review
+
+        await _attach(db, user_id=tenants.b_member.id, org_id=tenants.org_a.id, role_id=4)
+        trail = Trail(
+            id=314,
+            org_id=tenants.org_b.id,
+            user_id=tenants.b_member.id,
+            trail_uuid="trail_b_member_review_scope",
+            creation_date=_NOW,
+            update_date=_NOW,
+        )
+        db.add(trail)
+        await db.commit()
+        db.add(
+            TrailRun(
+                id=314,
+                trail_id=trail.id,
+                course_id=review_in_b.course_id,
+                org_id=tenants.org_b.id,
+                user_id=tenants.b_member.id,
+                creation_date=_NOW,
+                update_date=_NOW,
+            )
+        )
+        await db.commit()
+        token_bound_to_a = APITokenUser(
+            id=316,
+            org_id=tenants.org_a.id,
+            created_by_user_id=tenants.b_member.id,
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            await create_review(
+                mock_request,
+                (
+                    await db.execute(
+                        Course.__table__.select().where(
+                            Course.id == review_in_b.course_id
+                        )
+                    )
+                ).first().course_uuid,
+                CourseReviewCreate(rating=4, body="Token crossed orgs"),
+                token_bound_to_a,
+                db,
+            )
+        assert exc.value.status_code == 404
+        assert exc.value.detail == "Course not found"
+
+        reviews = (
+            await db.execute(
+                CourseReview.__table__.select().where(
+                    CourseReview.course_id == review_in_b.course_id
+                )
+            )
+        ).all()
+        assert len(reviews) == 1
+
     async def test_helpful_vote_across_tenants_is_currently_permitted(
         self, db, mock_request, tenants, review_in_b
     ):
-        """PINS CURRENT BEHAVIOUR — this one is a real cross-tenant write.
+        """Helpful voting is intentionally platform-global on public reviews.
 
-        ``toggle_helpful_vote`` checks only that the caller is authenticated. It
-        never consults ``review.org_id``, and ``ReviewVote`` has no ``org_id``
-        column, so any authenticated user in any org can move another tenant's
-        ``helpful_count`` given only the review uuid. Impact is limited to a
-        denormalised counter (no read of foreign data), which is presumably why
-        it was left open, but it is the one reviews path with no org check at all.
-
-        If a membership check is added, this test fails: change it to expect 403.
+        ``ReviewVote`` has no ``org_id`` because authenticated marketplace users
+        may vote across organizations. Visibility, not membership, is the gate:
+        hidden courses and moderated reviews return 404 (covered below).
         """
         from src.services.reviews.reviews import toggle_helpful_vote
 
@@ -374,18 +563,56 @@ class TestReviewsCrossTenant:
             )
         ).first()
         assert vote is not None, (
-            "documented leak: a foreign-org user's vote row was persisted"
+            "platform-global voting should persist a foreign-org user's vote"
         )
+
+    async def test_global_helpful_vote_cannot_reveal_hidden_review(
+        self, db, mock_request, tenants
+    ):
+        """A review UUID on hidden course content is indistinguishable from missing."""
+        course = await _mk_course(
+            db,
+            cid=312,
+            org_id=tenants.org_b.id,
+            uuid="course_b_hidden_vote",
+            public=False,
+            published=True,
+        )
+        review = await _mk_review(
+            db,
+            rid=312,
+            org_id=tenants.org_b.id,
+            course_id=course.id,
+            user_id=tenants.b_member.id,
+            uuid="review_b_hidden_vote",
+        )
+
+        from src.services.reviews.reviews import toggle_helpful_vote
+
+        with pytest.raises(HTTPException) as exc:
+            await toggle_helpful_vote(
+                mock_request, review.review_uuid, tenants.a_member, db
+            )
+        assert exc.value.status_code == 404
+        assert exc.value.detail == "Review not found"
+
+        vote = (
+            await db.execute(
+                ReviewVote.__table__.select().where(ReviewVote.review_id == review.id)
+            )
+        ).first()
+        assert vote is None
+        await db.refresh(review)
+        assert review.helpful_count == 0
 
     async def test_rating_summary_is_public_across_tenants(
         self, db, mock_request, tenants, review_in_b
     ):
-        """PINS CURRENT BEHAVIOUR: the summary takes no ``current_user`` at all.
+        """Public summaries are cross-tenant only for public, published courses.
 
-        Aggregates for any course are readable by anyone who knows the uuid.
+        Aggregates for a public, published course are readable by anyone.
         Intentional (public course pages render it anonymously) and it exposes
-        only counts, but it is a cross-tenant read and should be a deliberate
-        choice rather than an accident.
+        only counts. Hidden courses use a generic 404 instead.
         """
         from src.services.reviews.reviews import get_rating_summary
 
@@ -395,7 +622,9 @@ class TestReviewsCrossTenant:
             )
         ).first().course_uuid
 
-        summary = await get_rating_summary(mock_request, course_uuid, db)
+        summary = await get_rating_summary(
+            mock_request, course_uuid, AnonymousUser(), db
+        )
         assert summary.total_reviews == 1
 
 

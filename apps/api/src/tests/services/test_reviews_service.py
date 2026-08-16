@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
+from src.db.commerce.orders import Order, OrderStatus, PaymentProvider
 from src.db.courses.courses import Course
 from src.db.resource_authors import (
     ResourceAuthor,
@@ -70,6 +71,52 @@ async def _enroll(db, org, course, user_id, *, trail_id=None, run_id=None):
     await db.commit()
     await db.refresh(run)
     return run
+
+
+async def _make_course(
+    db, org, *, id, uuid, public=True, published=True
+):
+    now = str(datetime.now())
+    course = Course(
+        id=id,
+        name=f"Course {id}",
+        description="Visibility test course",
+        public=public,
+        published=published,
+        open_to_contributors=False,
+        org_id=org.id,
+        course_uuid=uuid,
+        creation_date=now,
+        update_date=now,
+    )
+    db.add(course)
+    await db.commit()
+    await db.refresh(course)
+    return course
+
+
+async def _make_order(
+    db, org, course, user_id, *, id, status=OrderStatus.PAID,
+    total_minor=1000, paid_at=None,
+):
+    order = Order(
+        id=id,
+        order_uuid=f"order_{id}",
+        org_id=org.id,
+        user_id=user_id,
+        course_id=course.id,
+        status=status,
+        currency="USD",
+        subtotal_minor=total_minor,
+        total_minor=total_minor,
+        provider=PaymentProvider.MANUAL,
+        idempotency_key=f"review-test-{id}",
+        paid_at=paid_at,
+    )
+    db.add(order)
+    await db.commit()
+    await db.refresh(order)
+    return order
 
 
 async def _make_review(
@@ -161,8 +208,9 @@ class TestEnrollmentGate:
         assert result.rating == 4
         assert result.body == "Learned a lot"
         assert result.status == CourseReviewStatusEnum.VISIBLE
-        # Derived server-side from the enrollment check, not the payload.
-        assert result.verified_purchase is True
+        # Enrollment is derived server-side; it must not be mislabeled payment.
+        assert result.verified_enrollment is True
+        assert result.verified_purchase is False
         assert result.review_uuid.startswith("review_")
         # Persisted.
         stored = (await db.execute(
@@ -170,6 +218,67 @@ class TestEnrollmentGate:
         )).scalars().first()
         assert stored is not None
         assert stored.rating == 4
+
+    @pytest.mark.asyncio
+    async def test_settled_entitled_order_is_verified_purchase(
+        self, db, org, course, regular_user, mock_request
+    ):
+        await _enroll(db, org, course, regular_user.id)
+        await _make_order(
+            db,
+            org,
+            course,
+            regular_user.id,
+            id=880,
+            paid_at=datetime.now(),
+        )
+
+        result = await create_review(
+            mock_request,
+            course.course_uuid,
+            CourseReviewCreate(rating=5),
+            regular_user,
+            db,
+        )
+
+        assert result.verified_enrollment is True
+        assert result.verified_purchase is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("status", "total_minor", "paid_at"),
+        [
+            (OrderStatus.PENDING, 1000, None),
+            (OrderStatus.PAID, 0, datetime(2026, 1, 1)),
+            (OrderStatus.PAID, 1000, None),
+        ],
+    )
+    async def test_unsettled_or_free_order_is_not_verified_purchase(
+        self, db, org, course, regular_user, mock_request,
+        status, total_minor, paid_at,
+    ):
+        await _enroll(db, org, course, regular_user.id)
+        await _make_order(
+            db,
+            org,
+            course,
+            regular_user.id,
+            id=881,
+            status=status,
+            total_minor=total_minor,
+            paid_at=paid_at,
+        )
+
+        result = await create_review(
+            mock_request,
+            course.course_uuid,
+            CourseReviewCreate(rating=5),
+            regular_user,
+            db,
+        )
+
+        assert result.verified_enrollment is True
+        assert result.verified_purchase is False
 
     @pytest.mark.asyncio
     async def test_create_review_not_enrolled_rejected(
@@ -196,6 +305,56 @@ class TestEnrollmentGate:
                 CourseReviewCreate(rating=5), anonymous_user, db,
             )
         assert exc.value.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_hidden_course_is_404_for_non_enrolled_non_staff(
+        self, db, org, regular_user, mock_request
+    ):
+        hidden_course = await _make_course(
+            db,
+            org,
+            id=882,
+            uuid="course_hidden_create_probe",
+            public=False,
+            published=False,
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            await create_review(
+                mock_request,
+                hidden_course.course_uuid,
+                CourseReviewCreate(rating=5),
+                regular_user,
+                db,
+            )
+
+        assert exc.value.status_code == 404
+        assert exc.value.detail == "Course not found"
+
+    @pytest.mark.asyncio
+    async def test_enrolled_user_can_review_hidden_course(
+        self, db, org, regular_user, mock_request
+    ):
+        hidden_course = await _make_course(
+            db,
+            org,
+            id=883,
+            uuid="course_hidden_enrolled",
+            public=False,
+            published=False,
+        )
+        await _enroll(db, org, hidden_course, regular_user.id)
+
+        result = await create_review(
+            mock_request,
+            hidden_course.course_uuid,
+            CourseReviewCreate(rating=4),
+            regular_user,
+            db,
+        )
+
+        assert result.rating == 4
+        assert result.verified_enrollment is True
 
     @pytest.mark.asyncio
     async def test_create_review_unknown_course_404(
@@ -321,10 +480,103 @@ class TestUpdateAndDelete:
         assert "deleted" in str(result).lower()
 
 
+class TestPublicCourseVisibility:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("public", "published", "readable"),
+        [
+            (True, True, True),
+            (True, False, False),
+            (False, True, False),
+            (False, False, False),
+        ],
+    )
+    async def test_anonymous_list_and_summary_require_public_and_published(
+        self, db, org, regular_user, anonymous_user, mock_request,
+        public, published, readable,
+    ):
+        visibility = f"{int(public)}{int(published)}"
+        hidden_course = await _make_course(
+            db,
+            org,
+            id=890,
+            uuid=f"course_visibility_{visibility}",
+            public=public,
+            published=published,
+        )
+        await _make_review(
+            db, org, hidden_course, regular_user.id, id=890, rating=4
+        )
+
+        if readable:
+            listing = await list_reviews_for_course(
+                mock_request, hidden_course.course_uuid, anonymous_user, db
+            )
+            summary = await get_rating_summary(
+                mock_request, hidden_course.course_uuid, anonymous_user, db
+            )
+            assert listing.total == 1
+            assert summary.total_reviews == 1
+            return
+
+        for read in (
+            lambda: list_reviews_for_course(
+                mock_request, hidden_course.course_uuid, anonymous_user, db
+            ),
+            lambda: get_rating_summary(
+                mock_request, hidden_course.course_uuid, anonymous_user, db
+            ),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await read()
+            assert exc.value.status_code == 404
+            assert exc.value.detail == "Course not found"
+
+    @pytest.mark.asyncio
+    async def test_owning_staff_can_list_and_summarize_hidden_course(
+        self, db, org, regular_user, admin_user, mock_request
+    ):
+        hidden_course = await _make_course(
+            db,
+            org,
+            id=891,
+            uuid="course_hidden_staff",
+            public=False,
+            published=False,
+        )
+        await _make_review(
+            db,
+            org,
+            hidden_course,
+            regular_user.id,
+            id=891,
+            rating=2,
+            status=CourseReviewStatusEnum.UNDER_REVIEW,
+        )
+        await _make_review(
+            db, org, hidden_course, admin_user.id, id=892, rating=5
+        )
+
+        listing = await list_reviews_for_course(
+            mock_request, hidden_course.course_uuid, admin_user, db
+        )
+        summary = await get_rating_summary(
+            mock_request, hidden_course.course_uuid, admin_user, db
+        )
+
+        assert listing.total == 2
+        assert {review.status for review in listing.reviews} == {
+            CourseReviewStatusEnum.VISIBLE,
+            CourseReviewStatusEnum.UNDER_REVIEW,
+        }
+        assert summary.total_reviews == 1
+        assert summary.average_rating == 5.0
+
+
 class TestRatingSummary:
     @pytest.mark.asyncio
     async def test_average_and_distribution(
-        self, db, org, course, regular_user, admin_user, mock_request
+        self, db, org, course, regular_user, admin_user, anonymous_user, mock_request
     ):
         u3 = await _make_user(db, org, id=81, username="rater3")
         u4 = await _make_user(db, org, id=82, username="rater4")
@@ -334,7 +586,7 @@ class TestRatingSummary:
         await _make_review(db, org, course, u3.id, id=922, rating=4)
         await _make_review(db, org, course, u4.id, id=923, rating=2)
 
-        summary = await get_rating_summary(mock_request, course.course_uuid, db)
+        summary = await get_rating_summary(mock_request, course.course_uuid, anonymous_user, db)
 
         assert summary.total_reviews == 4
         assert summary.average_rating == 3.75
@@ -346,7 +598,7 @@ class TestRatingSummary:
 
     @pytest.mark.asyncio
     async def test_summary_excludes_non_visible(
-        self, db, org, course, regular_user, admin_user, mock_request
+        self, db, org, course, regular_user, admin_user, anonymous_user, mock_request
     ):
         await _make_review(db, org, course, regular_user.id, id=930, rating=5)
         await _make_review(
@@ -354,15 +606,15 @@ class TestRatingSummary:
             status=CourseReviewStatusEnum.REMOVED,
         )
 
-        summary = await get_rating_summary(mock_request, course.course_uuid, db)
+        summary = await get_rating_summary(mock_request, course.course_uuid, anonymous_user, db)
         assert summary.total_reviews == 1
         assert summary.average_rating == 5.0
 
     @pytest.mark.asyncio
     async def test_summary_unrated_course_is_none_not_zero(
-        self, db, org, course, mock_request
+        self, db, org, course, anonymous_user, mock_request
     ):
-        summary = await get_rating_summary(mock_request, course.course_uuid, db)
+        summary = await get_rating_summary(mock_request, course.course_uuid, anonymous_user, db)
         assert summary.total_reviews == 0
         # None, so the UI can tell "unrated" from a real 0.0.
         assert summary.average_rating is None
@@ -544,6 +796,33 @@ class TestHelpfulVotes:
         )
         assert result.reviews[0].voted_helpful is True
         assert result.reviews[0].helpful_count == 1
+
+    @pytest.mark.asyncio
+    async def test_hidden_review_uuid_returns_404_and_creates_no_vote(
+        self, db, org, regular_user, admin_user, mock_request
+    ):
+        hidden_course = await _make_course(
+            db,
+            org,
+            id=994,
+            uuid="course_hidden_vote",
+            public=True,
+            published=False,
+        )
+        review = await _make_review(
+            db, org, hidden_course, regular_user.id, id=994, rating=5
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            await toggle_helpful_vote(
+                mock_request, review.review_uuid, admin_user, db
+            )
+
+        assert exc.value.status_code == 404
+        assert exc.value.detail == "Review not found"
+        assert (await db.execute(select(ReviewVote))).scalars().first() is None
+        await db.refresh(review)
+        assert review.helpful_count == 0
 
     @pytest.mark.asyncio
     async def test_anonymous_cannot_vote(
