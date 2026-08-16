@@ -8,9 +8,17 @@ import {
   getUserAvatarMediaDirectory,
   getCourseThumbnailMediaDirectory,
 } from '@services/media/media'
-import { apiFetch } from '@services/utils/ts/requests'
+import { apiFetch, errorHandling, secureFetch } from '@services/utils/ts/requests'
 import { useLHSession } from '@components/Contexts/LHSessionContext'
 import PageLoading from '@components/Objects/Loaders/PageLoading'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@components/ui/dialog'
 import Link from 'next/link'
 import { useParams, useSearchParams, useRouter, usePathname } from 'next/navigation'
 import {
@@ -111,6 +119,146 @@ function getFrontendDomain(): string {
   )
 }
 
+type EmergencyDelistResult = {
+  operation_id: string
+  audit_channel: 'structured_application_log'
+  reason: string
+}
+
+export const EMERGENCY_DELIST_TIMEOUT_MS = 15_000
+
+export async function postEmergencyDelist(
+  url: string,
+  accessToken: string,
+  payload: { reason: string; explore?: false; public?: false }
+): Promise<EmergencyDelistResult> {
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), EMERGENCY_DELIST_TIMEOUT_MS)
+  try {
+    const response = await secureFetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      credentials: 'include',
+      cache: 'no-store',
+      signal: controller.signal,
+      body: JSON.stringify(payload),
+    })
+    return await errorHandling(response)
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error('Emergency delisting timed out. Check the current state and try again.')
+    }
+    throw error
+  } finally {
+    window.clearTimeout(timeout)
+  }
+}
+
+function EmergencyDelistDialog({
+  title,
+  description,
+  confirmLabel,
+  onClose,
+  onConfirm,
+}: {
+  title: string
+  description: string
+  confirmLabel: string
+  onClose: () => void
+  onConfirm: (_reason: string) => Promise<EmergencyDelistResult>
+}) {
+  const [reason, setReason] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState<EmergencyDelistResult | null>(null)
+  const trimmedReason = reason.trim()
+
+  const submit = async () => {
+    if (!trimmedReason || reason.length > 500) return
+    setSubmitting(true)
+    setError('')
+    try {
+      setResult(await onConfirm(trimmedReason))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Emergency delisting failed')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-lg border-red-400/20 bg-[#151517] p-6 text-white">
+        <DialogHeader>
+          <DialogTitle className="text-white">{title}</DialogTitle>
+          <DialogDescription className="mt-2 text-start leading-relaxed text-white/55">
+            {description}
+          </DialogDescription>
+        </DialogHeader>
+        <p className="mt-2 text-xs leading-relaxed text-amber-300/80">
+          Tenant opt-in cannot be granted here. This control only removes marketplace exposure.
+        </p>
+
+        {!result && (
+          <div className="mt-5">
+            <label htmlFor="emergency-delist-reason" className="mb-1.5 block text-xs text-white/50">
+              Reason for emergency action
+            </label>
+            <textarea
+              id="emergency-delist-reason"
+              autoFocus
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              maxLength={500}
+              rows={4}
+              disabled={submitting}
+              placeholder="Required for the audit-facing operation record"
+              className="w-full resize-none rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-sm text-white placeholder:text-white/25 focus:border-red-400/40 focus:outline-none disabled:opacity-50"
+            />
+            <div className="mt-1 flex justify-between text-[10px] text-white/30">
+              <span>A non-blank reason is required.</span>
+              <span>{reason.length}/500</span>
+            </div>
+          </div>
+        )}
+
+        {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}
+        {result && (
+          <div className="mt-4 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.06] p-3">
+            <p className="text-sm text-emerald-300">Marketplace exposure removed successfully.</p>
+            <p className="mt-1 break-all font-mono text-[11px] text-white/45">
+              Structured log operation: {result.operation_id}
+            </p>
+          </div>
+        )}
+
+        <DialogFooter className="mt-5 flex-row justify-end gap-3 space-x-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg px-4 py-2 text-sm text-white/50 transition-colors hover:text-white/75"
+          >
+            {result ? 'Close' : 'Cancel'}
+          </button>
+          {!result && (
+            <button
+              type="button"
+              onClick={submit}
+              disabled={submitting || !trimmedReason || reason.length > 500}
+              className="rounded-lg bg-red-500/80 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {submitting ? 'Removing exposure…' : confirmLabel}
+            </button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export default function OrgDetailPage() {
   const params = useParams()
   const orgId = params.orgId as string
@@ -133,6 +281,19 @@ export default function OrgDetailPage() {
     queryFn: () => apiFetch(`${getAPIUrl()}ee/superadmin/organizations/${orgId}`, accessToken),
     enabled: !!accessToken,
     staleTime: 60_000,
+  })
+  const marketplaceOrgKey = ['superadmin', 'organization-marketplace', orgId] as const
+  const {
+    data: marketplaceOrg,
+    isLoading: isMarketplaceLoading,
+    isError: isMarketplaceError,
+    refetch: refetchMarketplaceOrg,
+  } = useQuery({
+    queryKey: marketplaceOrgKey,
+    queryFn: () => apiFetch(`${getAPIUrl()}superadmin/organizations/${orgId}`, accessToken),
+    enabled: !!accessToken,
+    staleTime: 15_000,
+    refetchInterval: (query) => query.state.data?.explore ? 15_000 : false,
   })
 
   if (isLoading) return <PageLoading />
@@ -217,7 +378,18 @@ export default function OrgDetailPage() {
       </div>
 
       {/* Tab content */}
-      {activeTab === 'overview' && <OverviewTab org={org} orgId={orgId} accessToken={accessToken} />}
+      {activeTab === 'overview' && (
+        <OverviewTab
+          org={org}
+          orgId={orgId}
+          accessToken={accessToken}
+          marketplaceListed={typeof marketplaceOrg?.explore === 'boolean' ? marketplaceOrg.explore : null}
+          isMarketplaceLoading={isMarketplaceLoading}
+          isMarketplaceError={isMarketplaceError}
+          onRetryMarketplace={() => void refetchMarketplaceOrg()}
+          marketplaceOrgKey={marketplaceOrgKey}
+        />
+      )}
       {activeTab === 'courses' && <CoursesTab orgId={orgId} accessToken={accessToken} orgUuid={org.org_uuid} orgSlug={org.slug} />}
       {activeTab === 'users' && <UsersTab orgId={orgId} accessToken={accessToken} />}
       {activeTab === 'analytics' && <AnalyticsTab orgId={orgId} accessToken={accessToken} />}
@@ -273,7 +445,27 @@ function UsageBar({
   )
 }
 
-function OverviewTab({ org, orgId, accessToken }: { org: any; orgId: string; accessToken: string }) {
+function OverviewTab({
+  org,
+  orgId,
+  accessToken,
+  marketplaceListed,
+  isMarketplaceLoading,
+  isMarketplaceError,
+  onRetryMarketplace,
+  marketplaceOrgKey,
+}: {
+  org: any
+  orgId: string
+  accessToken: string
+  marketplaceListed: boolean | null
+  isMarketplaceLoading: boolean
+  isMarketplaceError: boolean
+  onRetryMarketplace: () => void
+  marketplaceOrgKey: readonly string[]
+}) {
+  const queryClient = useQueryClient()
+  const [showEmergencyDelist, setShowEmergencyDelist] = useState(false)
   const { data: usageData } = useQuery({
     queryKey: queryKeys.org.usage(Number(orgId)),
     queryFn: () => apiFetch(`${getAPIUrl()}ee/superadmin/organizations/${orgId}/usage`, accessToken),
@@ -285,6 +477,63 @@ function OverviewTab({ org, orgId, accessToken }: { org: any; orgId: string; acc
 
   return (
     <div className="space-y-6">
+      <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-5">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <div className="flex items-center gap-2">
+              <Globe
+                size={16}
+                weight="fill"
+                className={marketplaceListed === true ? 'text-emerald-400' : 'text-white/30'}
+              />
+              <h3 className="text-sm font-medium text-white/70">Marketplace discovery</h3>
+              <span
+                className={`rounded px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${
+                  marketplaceListed === true
+                    ? 'bg-emerald-400/10 text-emerald-400'
+                    : isMarketplaceError
+                      ? 'bg-amber-400/10 text-amber-300'
+                      : 'bg-white/[0.06] text-white/40'
+                }`}
+              >
+                {isMarketplaceLoading
+                  ? 'Loading status'
+                  : isMarketplaceError
+                    ? 'Status unavailable'
+                    : marketplaceListed
+                      ? 'Marketplace listed'
+                      : 'Not listed'}
+              </span>
+            </div>
+            <p className="mt-2 max-w-2xl text-xs leading-relaxed text-white/40">
+              Tenant administrators control marketplace opt-in. Platform operators can only
+              emergency-delist this organization; tenant opt-in cannot be granted here.
+            </p>
+            {isMarketplaceError && (
+              <button
+                type="button"
+                onClick={onRetryMarketplace}
+                className="mt-2 text-xs text-amber-300 underline decoration-amber-300/40 underline-offset-2 hover:text-amber-200"
+              >
+                Retry marketplace status
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowEmergencyDelist(true)}
+            disabled={marketplaceListed !== true}
+            className="shrink-0 rounded-lg border border-red-400/25 bg-red-400/[0.08] px-4 py-2 text-sm text-red-300 transition-colors hover:bg-red-400/[0.14] disabled:cursor-not-allowed disabled:border-white/[0.08] disabled:bg-white/[0.03] disabled:text-white/25"
+          >
+            {marketplaceListed === true
+              ? 'Emergency delist organization'
+              : marketplaceListed === false
+                ? 'Organization not listed'
+                : 'Marketplace status required'}
+          </button>
+        </div>
+      </div>
+
       {/* Usage bars */}
       {features ? (
         <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
@@ -372,6 +621,28 @@ function OverviewTab({ org, orgId, accessToken }: { org: any; orgId: string; acc
           </div>
         </div>
       </div>
+
+      {showEmergencyDelist && (
+        <EmergencyDelistDialog
+          title="Emergency-delist organization?"
+          description="This immediately removes the organization from marketplace discovery. It does not change any course publication state."
+          confirmLabel="Delist organization"
+          onClose={() => setShowEmergencyDelist(false)}
+          onConfirm={async (reason) => {
+            const result = await postEmergencyDelist(
+              `${getAPIUrl()}superadmin/organizations/${orgId}/marketplace/emergency-delist`,
+              accessToken,
+              { explore: false, reason }
+            )
+            queryClient.setQueryData(marketplaceOrgKey, (current: any) => ({
+              ...(current || {}),
+              explore: false,
+            }))
+            void queryClient.invalidateQueries({ queryKey: marketplaceOrgKey })
+            return result
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -399,14 +670,17 @@ function CoursesTab({
   orgUuid: string
   orgSlug: string
 }) {
+  const queryClient = useQueryClient()
   const { searchParams, updateParams } = useUrlParams()
   const page = Number(searchParams.get('page')) || 1
   const setPage = (p: number) => updateParams({ tab: 'courses', page: p })
+  const [courseToDelist, setCourseToDelist] = useState<any | null>(null)
 
   const domain = getFrontendDomain()
+  const coursesQueryKey = [...queryKeys.courses.list(orgId), 'superadmin', page] as const
 
   const { data, isLoading } = useQuery({
-    queryKey: [...queryKeys.courses.list(orgId), 'superadmin', page],
+    queryKey: coursesQueryKey,
     queryFn: () => apiFetch(`${getAPIUrl()}ee/superadmin/organizations/${orgId}/courses?page=${page}&limit=20`, accessToken),
     enabled: !!accessToken,
     staleTime: 60_000,
@@ -441,6 +715,7 @@ function CoursesTab({
             <th className="px-4 py-3 text-xs font-medium text-white/40 uppercase tracking-wider">Status</th>
             <th className="px-4 py-3 text-xs font-medium text-white/40 uppercase tracking-wider">Visibility</th>
             <th className="px-4 py-3 text-xs font-medium text-white/40 uppercase tracking-wider">Created</th>
+            <th className="px-4 py-3 text-xs font-medium text-white/40 uppercase tracking-wider text-end">Emergency action</th>
           </tr>
         </thead>
         <tbody>
@@ -507,12 +782,48 @@ function CoursesTab({
                     {new Date(course.creation_date).toLocaleDateString()}
                   </span>
                 </td>
+                <td className="px-4 py-3 text-end">
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setCourseToDelist(course)
+                    }}
+                    disabled={!course.public}
+                    className="rounded-md border border-red-400/20 bg-red-400/[0.06] px-2.5 py-1.5 text-xs text-red-300 transition-colors hover:bg-red-400/[0.12] disabled:cursor-not-allowed disabled:border-white/[0.06] disabled:bg-transparent disabled:text-white/20"
+                  >
+                    {course.public ? 'Emergency delist' : 'Not public'}
+                  </button>
+                </td>
               </tr>
             )
           })}
         </tbody>
       </table>
       {totalPages > 1 && <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />}
+      {courseToDelist && (
+        <EmergencyDelistDialog
+          title={`Emergency-delist “${courseToDelist.name}”?`}
+          description="This immediately makes the course private while preserving its tenant-managed published or draft state."
+          confirmLabel="Delist course"
+          onClose={() => setCourseToDelist(null)}
+          onConfirm={async (reason) => {
+            const result = await postEmergencyDelist(
+              `${getAPIUrl()}superadmin/organizations/${orgId}/courses/${courseToDelist.id}/emergency-delist`,
+              accessToken,
+              { public: false, reason }
+            )
+            queryClient.setQueryData(coursesQueryKey, (current: any) => ({
+              ...(current || {}),
+              items: (current?.items || []).map((course: any) =>
+                course.id === courseToDelist.id ? { ...course, public: false } : course
+              ),
+            }))
+            void queryClient.invalidateQueries({ queryKey: coursesQueryKey })
+            return result
+          }}
+        />
+      )}
     </div>
   )
 }

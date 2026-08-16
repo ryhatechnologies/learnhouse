@@ -21,10 +21,14 @@ is why it is applied at the router level rather than per-handler: a new route
 added to this file inherits it instead of shipping open.
 """
 
-from typing import Optional
+import json
+import logging
+from datetime import datetime
+from typing import Literal, Optional
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -37,6 +41,8 @@ from src.db.roles import Role
 from src.db.user_organizations import UserOrganization
 from src.db.users import User
 from src.security.superadmin import require_superadmin
+
+logger = logging.getLogger(__name__)
 
 # Applied to every route in this file. See the module docstring: the superadmin
 # check is the entire authorization boundary for cross-tenant reads.
@@ -67,6 +73,7 @@ class OrgSummary(BaseModel):
     update_date: str = ""
     user_count: int = 0
     course_count: int = 0
+    explore: bool = False
 
 
 class OrgListResult(BaseModel):
@@ -142,6 +149,60 @@ class AssignAdminRequest(BaseModel):
     user_id: int
 
 
+class EmergencyDelistRequest(BaseModel):
+    """Shared one-way emergency request contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_must_not_be_blank(cls, value: str) -> str:
+        reason = value.strip()
+        if not reason:
+            raise ValueError("reason must not be blank")
+        return reason
+
+
+class EmergencyOrganizationDelistRequest(EmergencyDelistRequest):
+    # Literal[False] makes this API incapable of manufacturing tenant consent.
+    explore: Literal[False]
+
+
+class EmergencyCourseDelistRequest(EmergencyDelistRequest):
+    # Removing public access is sufficient; preserve tenant publication state.
+    public: Literal[False]
+
+
+class EmergencyOrganizationDelistResult(BaseModel):
+    operation: Literal["organization_emergency_delisted"] = (
+        "organization_emergency_delisted"
+    )
+    operation_id: str
+    audit_channel: Literal["structured_application_log"] = (
+        "structured_application_log"
+    )
+    reason: str
+    id: int
+    org_uuid: str
+    explore: bool
+
+
+class EmergencyCourseDelistResult(BaseModel):
+    operation: Literal["course_emergency_delisted"] = "course_emergency_delisted"
+    operation_id: str
+    audit_channel: Literal["structured_application_log"] = (
+        "structured_application_log"
+    )
+    reason: str
+    id: int
+    org_id: int
+    course_uuid: str
+    public: bool
+    published: bool
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -160,6 +221,57 @@ async def _get_org_or_404(org_id: int, db_session: AsyncSession) -> Organization
             status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found"
         )
     return org
+
+
+def _log_emergency_action(
+    *,
+    operation_id: str,
+    action: str,
+    current_user: object,
+    org_id: int,
+    target_id: int,
+    target_uuid: str,
+    reason: str,
+    previous_state: dict,
+    resulting_state: dict,
+) -> None:
+    """Emit a machine-readable audit record without claiming durable storage.
+
+    The existing durable audit service explicitly supports learner actions only,
+    so platform emergency actions use structured application logging until a
+    dedicated platform audit store exists.
+    """
+
+    credential_owner_id = getattr(current_user, "created_by_user_id", 0)
+    actor_user_id = credential_owner_id or getattr(current_user, "id", 0)
+    actor_credential = (
+        {
+            "id": getattr(current_user, "id", None),
+            "uuid": getattr(current_user, "user_uuid", None),
+            "name": getattr(current_user, "token_name", None),
+        }
+        if credential_owner_id
+        else None
+    )
+    logger.warning(
+        "marketplace_emergency_action %s",
+        json.dumps(
+            {
+                "operation_id": operation_id,
+                "action": action,
+                "actor_type": type(current_user).__name__,
+                "actor_user_id": actor_user_id,
+                "actor_credential": actor_credential,
+                "org_id": org_id,
+                "target_id": target_id,
+                "target_uuid": target_uuid,
+                "reason": reason,
+                "previous_state": previous_state,
+                "resulting_state": resulting_state,
+            },
+            sort_keys=True,
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -235,6 +347,7 @@ async def api_list_organizations(
                 update_date=str(o.update_date or ""),
                 user_count=user_counts.get(o.id or 0, 0),
                 course_count=course_counts.get(o.id or 0, 0),
+                explore=bool(o.explore),
             )
             for o in orgs
         ],
@@ -298,6 +411,7 @@ async def api_create_organization(
         email=org.email,
         creation_date=str(org.creation_date or ""),
         update_date=str(org.update_date or ""),
+        explore=bool(org.explore),
     )
 
 
@@ -342,6 +456,52 @@ async def api_get_organization(
         update_date=str(org.update_date or ""),
         user_count=users,
         course_count=courses,
+        explore=bool(org.explore),
+    )
+
+
+@router.post(
+    "/organizations/{org_id}/marketplace/emergency-delist",
+    response_model=EmergencyOrganizationDelistResult,
+    summary="Emergency-delist an organization from marketplace discovery",
+    description=(
+        "One-way platform safety action. It may set explore=false only; tenant "
+        "opt-in cannot be granted through this endpoint."
+    ),
+    responses={404: {"description": "Organization not found."}},
+)
+async def api_emergency_delist_organization(
+    org_id: int,
+    payload: EmergencyOrganizationDelistRequest,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: object = Depends(require_superadmin),
+) -> EmergencyOrganizationDelistResult:
+    org = await _get_org_or_404(org_id, db_session)
+    previous_state = {"explore": bool(org.explore)}
+    org.explore = False
+    org.update_date = str(datetime.now())
+    db_session.add(org)
+    await db_session.commit()
+    await db_session.refresh(org)
+
+    operation_id = f"marketplace_{uuid4()}"
+    _log_emergency_action(
+        operation_id=operation_id,
+        action="organization_emergency_delisted",
+        current_user=current_user,
+        org_id=org_id,
+        target_id=org.id or org_id,
+        target_uuid=org.org_uuid,
+        reason=payload.reason,
+        previous_state=previous_state,
+        resulting_state={"explore": bool(org.explore)},
+    )
+    return EmergencyOrganizationDelistResult(
+        operation_id=operation_id,
+        reason=payload.reason,
+        id=org.id or org_id,
+        org_uuid=org.org_uuid,
+        explore=bool(org.explore),
     )
 
 
@@ -454,6 +614,70 @@ async def api_list_org_courses(
         total=total,
         page=page,
         limit=limit,
+    )
+
+
+@router.post(
+    "/organizations/{org_id}/courses/{course_id}/emergency-delist",
+    response_model=EmergencyCourseDelistResult,
+    summary="Emergency-delist a public course",
+    description=(
+        "One-way platform safety action. It sets public=false while preserving "
+        "the tenant-managed publication state, and can never publish a course."
+    ),
+    responses={404: {"description": "Organization or course not found."}},
+)
+async def api_emergency_delist_course(
+    org_id: int,
+    course_id: int,
+    payload: EmergencyCourseDelistRequest,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: object = Depends(require_superadmin),
+) -> EmergencyCourseDelistResult:
+    await _get_org_or_404(org_id, db_session)
+    course = (
+        await db_session.execute(
+            select(Course).where(Course.id == course_id, Course.org_id == org_id)
+        )
+    ).scalars().first()
+    if course is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Course not found"
+        )
+
+    previous_state = {
+        "public": bool(course.public),
+        "published": bool(course.published),
+    }
+    course.public = False
+    course.update_date = str(datetime.now())
+    db_session.add(course)
+    await db_session.commit()
+    await db_session.refresh(course)
+
+    operation_id = f"marketplace_{uuid4()}"
+    _log_emergency_action(
+        operation_id=operation_id,
+        action="course_emergency_delisted",
+        current_user=current_user,
+        org_id=org_id,
+        target_id=course.id or course_id,
+        target_uuid=course.course_uuid,
+        reason=payload.reason,
+        previous_state=previous_state,
+        resulting_state={
+            "public": bool(course.public),
+            "published": bool(course.published),
+        },
+    )
+    return EmergencyCourseDelistResult(
+        operation_id=operation_id,
+        reason=payload.reason,
+        id=course.id or course_id,
+        org_id=course.org_id,
+        course_uuid=course.course_uuid,
+        public=bool(course.public),
+        published=bool(course.published),
     )
 
 
