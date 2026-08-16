@@ -71,6 +71,30 @@ export async function updateCourse(course_uuid: any, data: any, access_token:any
   return res
 }
 
+export async function updateCourseAccess(
+  course_uuid: string,
+  isPublic: boolean,
+  access_token: string
+) {
+  const result: any = await fetch(
+    `${getAPIUrl()}courses/${course_uuid}/access`,
+    RequestBodyWithAuthHeader('PUT', { public: isPublic }, null, access_token)
+  )
+  return errorHandling(result)
+}
+
+export async function updateCoursePublication(
+  course_uuid: string,
+  published: boolean,
+  access_token: string
+) {
+  const result: any = await fetch(
+    `${getAPIUrl()}courses/${course_uuid}/publication`,
+    RequestBodyWithAuthHeader('PUT', { published }, null, access_token)
+  )
+  return errorHandling(result)
+}
+
 export async function getCourse(course_uuid: string, next: any, access_token:any) {
   const result: any = await fetch(
     `${getAPIUrl()}courses/${course_uuid}`,

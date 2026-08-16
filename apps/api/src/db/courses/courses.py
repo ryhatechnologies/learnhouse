@@ -3,7 +3,7 @@ from sqlalchemy import Column, Enum as SAEnum, ForeignKey, Index, Integer
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 from enum import Enum
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from src.db.users import UserRead
 from src.db.trails import TrailRead
 from src.db.courses.chapters import ChapterRead
@@ -89,6 +89,8 @@ class CourseCreate(CourseBase):
 
 
 class CourseUpdate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: Optional[str] = None
     description: Optional[str] = None
     about: Optional[str] = None
@@ -97,11 +99,21 @@ class CourseUpdate(SQLModel):
     thumbnail_type: Optional[ThumbnailType] = None
     thumbnail_image: Optional[str] = None
     thumbnail_video: Optional[str] = None
-    public: Optional[bool] = None
-    published: Optional[bool] = None
     open_to_contributors: Optional[bool] = None
     seo: Optional[dict] = None
     extra_metadata: Optional[dict] = None
+
+
+class CourseAccessUpdate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
+    public: bool
+
+
+class CoursePublicationUpdate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
+    published: bool
 
 
 class CourseRead(CourseBase):

@@ -1,14 +1,15 @@
-import { useCourseFieldSync, useCourse } from '@components/Contexts/CourseContext'
+import { useCourse, useCourseDispatch } from '@components/Contexts/CourseContext'
 import LinkToUserGroup from '@components/Objects/Modals/Dash/EditCourseAccess/LinkToUserGroup'
 import ConfirmationModal from '@components/Objects/StyledElements/ConfirmationModal/ConfirmationModal'
 import Modal from '@components/Objects/StyledElements/Modal/Modal'
 import { getAPIUrl } from '@services/config/config'
 import { unLinkResourcesToUserGroup } from '@services/usergroups/usergroups'
-import { apiFetch } from '@services/utils/ts/requests'
+import { apiFetch, revalidateTags } from '@services/utils/ts/requests'
+import { updateCourseAccess } from '@services/courses/courses'
 import { Check, Globe, SquareUserRound, Users, X } from 'lucide-react'
 import { useLHSession } from '@components/Contexts/LHSessionContext'
 import { useOrg } from '@components/Contexts/OrgContext'
-import React, { useEffect, useState, useRef, useCallback } from 'react'
+import React, { useEffect, useState, useCallback } from 'react'
 import toast from 'react-hot-toast'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { queryKeys } from '@/lib/query/keys'
@@ -94,14 +95,13 @@ function EditCourseAccess(_props: EditCourseAccessProps) {
     const access_token = session?.data?.tokens?.access_token;
     const org = useOrg() as any;
 
-    const {
-        syncChanges,
-        courseStructure,
-        isLoading,
-        isSaving,
-    } = useCourseFieldSync('editCourseAccess');
+    const course = useCourse() as any;
+    const dispatchCourse = useCourseDispatch() as any;
+    const courseStructure = course?.courseStructure;
+    const isLoading = course?.isLoading;
+    const [isSavingAccess, setIsSavingAccess] = useState(false);
 
-    const _queryClient = useQueryClient()
+    const queryClient = useQueryClient()
 
     const { data: usergroups } = useQuery({
         queryKey: queryKeys.courseUsergroups.resources(courseStructure?.course_uuid ?? '', org?.id ?? 0),
@@ -114,32 +114,49 @@ function EditCourseAccess(_props: EditCourseAccessProps) {
     });
 
     const [isClientPublic, setIsClientPublic] = useState<boolean | undefined>(undefined);
-    const hasInitializedRef = useRef(false);
-    const previousPublicRef = useRef<boolean | undefined>(undefined);
 
     useEffect(() => {
-        if (!isLoading && courseStructure?.public !== undefined && !hasInitializedRef.current) {
+        if (!isLoading && courseStructure?.public !== undefined) {
             setIsClientPublic(courseStructure.public);
-            previousPublicRef.current = courseStructure.public;
-            hasInitializedRef.current = true;
         }
-    }, [isLoading, courseStructure?.public]);
+    }, [isLoading, courseStructure?.course_uuid, courseStructure?.public]);
 
-    useEffect(() => {
-        if (!hasInitializedRef.current || isLoading || isSaving) return;
-        if (isClientPublic === undefined) return;
-        if (isClientPublic === previousPublicRef.current) return;
-
-        syncChanges({ public: isClientPublic }, true);
-        previousPublicRef.current = isClientPublic;
-    }, [isClientPublic, isLoading, isSaving, syncChanges]);
-
-    // useCourseFieldSync flushes pending edits on unmount.
-
-    const handleSetPublic = useCallback((value: boolean) => {
-        setIsClientPublic(value);
-        track(AnalyticsEvent.CourseAccessChanged, { new_access: value ? 'public' : 'users_only' });
-    }, [track]);
+    const handleSetPublic = useCallback(async (value: boolean) => {
+        if (isSavingAccess || !courseStructure?.course_uuid || value === isClientPublic) return;
+        setIsSavingAccess(true);
+        const toastId = toast.loading(
+            value
+                ? t('dashboard.courses.access.saving_public', { defaultValue: 'Making curriculum public…' })
+                : t('dashboard.courses.access.saving_private', { defaultValue: 'Restricting curriculum access…' })
+        );
+        try {
+            await updateCourseAccess(courseStructure.course_uuid, value, access_token);
+            setIsClientPublic(value);
+            dispatchCourse({
+                type: 'syncFromServer',
+                payload: {
+                    data: { ...courseStructure, public: value },
+                    timestamp: Date.now(),
+                },
+            });
+            queryClient.invalidateQueries({ queryKey: queryKeys.courses.meta(courseStructure.course_uuid) });
+            await revalidateTags(['courses'], org.slug);
+            track(AnalyticsEvent.CourseAccessChanged, { new_access: value ? 'public' : 'users_only' });
+            toast.success(
+                value
+                    ? t('dashboard.courses.access.public_saved', { defaultValue: 'Curriculum is now public and free to access' })
+                    : t('dashboard.courses.access.private_saved', { defaultValue: 'Curriculum now requires signed-in access' }),
+                { id: toastId }
+            );
+        } catch (_error) {
+            toast.error(
+                t('dashboard.courses.access.save_error', { defaultValue: 'Failed to update course access' }),
+                { id: toastId }
+            );
+        } finally {
+            setIsSavingAccess(false);
+        }
+    }, [access_token, courseStructure, dispatchCourse, isClientPublic, isSavingAccess, org.slug, queryClient, t, track]);
 
     if (!courseStructure) return null;
 
@@ -156,13 +173,15 @@ function EditCourseAccess(_props: EditCourseAccessProps) {
                         {t('dashboard.courses.access.title')}
                     </h1>
                     <p className="text-sm text-gray-500 mt-0.5">
-                        {t('dashboard.courses.access.subtitle')}
+                        {t('dashboard.courses.access.consent_subtitle', {
+                            defaultValue: 'Course access is separate from release and marketplace discovery. Public gives anyone anonymous, free curriculum access. Published releases the course. Organization discovery controls whether eligible courses appear globally.',
+                        })}
                     </p>
                 </div>
 
                 {/* Access type cards */}
                 <div className="px-6 py-5 border-b border-gray-100">
-                    <div className={`flex flex-col sm:flex-row gap-3 transition-opacity duration-200 ${isSaving ? 'opacity-50 pointer-events-none' : ''}`}>
+                    <div className={`flex flex-col sm:flex-row gap-3 transition-opacity duration-200 ${isSavingAccess ? 'opacity-50 pointer-events-none' : ''}`}>
                         {!isReady ? (
                             <>
                                 <SkeletonCard />
@@ -175,19 +194,19 @@ function EditCourseAccess(_props: EditCourseAccessProps) {
                                     <AccessCard
                                         icon={Globe}
                                         title={t('dashboard.courses.access.public.title')}
-                                        description={t('dashboard.courses.access.public.description')}
+                                        description={t('dashboard.courses.access.public.consent_description', { defaultValue: 'Anyone can open the curriculum without signing in and without payment. This does not publish the course or enable global discovery.' })}
                                         selected
                                     />
                                 ) : (
                                     <ConfirmationModal
                                         confirmationButtonText={t('dashboard.courses.access.public.confirmation_button')}
-                                        confirmationMessage={t('dashboard.courses.access.public.confirmation_message')}
+                                        confirmationMessage={t('dashboard.courses.access.public.consent_confirmation', { defaultValue: 'Anyone will be able to access this curriculum anonymously and for free. Publishing and organization marketplace discovery remain separate settings.' })}
                                         dialogTitle={t('dashboard.courses.access.public.confirmation_title')}
                                         dialogTrigger={
                                             <AccessCard
                                                 icon={Globe}
                                                 title={t('dashboard.courses.access.public.title')}
-                                                description={t('dashboard.courses.access.public.description')}
+                                                description={t('dashboard.courses.access.public.consent_description', { defaultValue: 'Anyone can open the curriculum without signing in and without payment. This does not publish the course or enable global discovery.' })}
                                                 selected={false}
                                             />
                                         }
@@ -201,19 +220,19 @@ function EditCourseAccess(_props: EditCourseAccessProps) {
                                     <AccessCard
                                         icon={Users}
                                         title={t('dashboard.courses.access.users_only.title')}
-                                        description={t('dashboard.courses.access.users_only.description')}
+                                        description={t('dashboard.courses.access.users_only.consent_description', { defaultValue: 'Only signed-in users with tenant access can open the curriculum. Release and organization discovery settings are unchanged.' })}
                                         selected
                                     />
                                 ) : (
                                     <ConfirmationModal
                                         confirmationButtonText={t('dashboard.courses.access.users_only.confirmation_button')}
-                                        confirmationMessage={t('dashboard.courses.access.users_only.confirmation_message')}
+                                        confirmationMessage={t('dashboard.courses.access.users_only.consent_confirmation', { defaultValue: 'Anonymous access will end immediately. Publishing and organization marketplace discovery settings are unchanged.' })}
                                         dialogTitle={t('dashboard.courses.access.users_only.confirmation_title')}
                                         dialogTrigger={
                                             <AccessCard
                                                 icon={Users}
                                                 title={t('dashboard.courses.access.users_only.title')}
-                                                description={t('dashboard.courses.access.users_only.description')}
+                                                description={t('dashboard.courses.access.users_only.consent_description', { defaultValue: 'Only signed-in users with tenant access can open the curriculum. Release and organization discovery settings are unchanged.' })}
                                                 selected={false}
                                             />
                                         }

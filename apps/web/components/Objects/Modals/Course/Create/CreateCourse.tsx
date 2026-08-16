@@ -70,7 +70,7 @@ function CreateCourseModal({ closeModal, orgslug }: any) {
       name: '',
       description: '',
       learnings: '',
-      visibility: true,
+      visibility: false,
       tags: '',
       thumbnail: null
     },
@@ -354,10 +354,19 @@ function CreateCourseModal({ closeModal, orgslug }: any) {
             <SelectValue placeholder={t('courses.select_visibility')} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="true">{t('courses.public')} ({t('courses.public_desc')})</SelectItem>
-            <SelectItem value="false">{t('courses.private')} ({t('courses.private_desc')})</SelectItem>
+            <SelectItem value="false">
+              {t('courses.private')} ({t('courses.private_desc')})
+            </SelectItem>
+            <SelectItem value="true">
+              {t('courses.public')} ({t('courses.public_desc')})
+            </SelectItem>
           </SelectContent>
         </Select>
+        <p className="mt-2 text-xs leading-relaxed text-gray-500">
+          {t('courses.visibility_consent_explanation', {
+            defaultValue: 'Private is the secure default. Public makes the curriculum anonymously and freely accessible; it does not release the course or opt the organization into marketplace discovery.',
+          })}
+        </p>
       </FormField>
 
       <div className="flex justify-end mt-6">

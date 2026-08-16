@@ -21,9 +21,10 @@ from src.services.orgs.users import (
     update_user_role,
 )
 from src.db.organization_config import OrganizationConfigBase
-from src.db.users import AnonymousUser, PublicUser
+from src.db.users import AnonymousUser, APITokenUser, PublicUser, SuperadminAPITokenUser
 from src.db.organizations import (
     OrganizationCreate,
+    OrganizationPublicationUpdate,
     OrganizationRead,
     OrganizationUpdate,
 )
@@ -40,6 +41,7 @@ from src.services.orgs.orgs import (
     get_orgs_by_user,
     get_orgs_by_user_admin,
     update_org,
+    update_org_publication,
     update_org_logo,
     update_org_preview,
     update_org_signup_mechanism,
@@ -1465,6 +1467,30 @@ async def api_update_org(
     Update Org by ID
     """
     return await update_org(request, org_object, org_id, current_user, db_session)
+
+
+@router.put(
+    "/{org_id}/publication",
+    response_model=OrganizationRead,
+    summary="Update organization marketplace discovery consent",
+    description=(
+        "Opt an organization into or out of global marketplace discovery. "
+        "This does not make any course public or published."
+    ),
+    responses={
+        200: {"description": "Marketplace discovery consent updated.", "model": OrganizationRead},
+        401: {"description": "Not authenticated"},
+        403: {"description": "Caller is not this organization's admin"},
+        404: {"description": "Organization not found"},
+    },
+)
+async def api_update_org_publication(
+    publication: OrganizationPublicationUpdate,
+    org_id: int,
+    current_user: PublicUser | APITokenUser | SuperadminAPITokenUser = Depends(get_authenticated_user),
+    db_session: AsyncSession = Depends(get_db_session),
+) -> OrganizationRead:
+    return await update_org_publication(publication, org_id, current_user, db_session)
 
 
 @router.delete(
