@@ -69,9 +69,11 @@ class CourseReview(CourseReviewBase, table=True):
             default=CourseReviewStatusEnum.VISIBLE,
         ),
     )
-    # Set at creation time from server-side enrollment state — never from the
-    # client. A review cannot be created without enrollment, so this records
-    # the fact for display rather than gating it.
+    # Legacy column name retained to avoid a schema migration. The value is set
+    # from server-side TrailRun state and therefore means verified enrollment,
+    # not payment. Public DTOs expose it under the truthful
+    # ``verified_enrollment`` name; ``verified_purchase`` is computed from
+    # commerce orders instead.
     verified_purchase: bool = Field(default=False)
     creator_response: Optional[str] = Field(default=None, sa_column=Column(Text))
     creator_response_at: Optional[str] = Field(default=None)
@@ -134,6 +136,11 @@ class CourseReviewReadPublic(BaseModel):
     rating: int
     body: Optional[str] = None
     status: CourseReviewStatusEnum
+    # Enrollment and purchase are deliberately separate claims. The legacy
+    # database column called ``verified_purchase`` proves only TrailRun-backed
+    # enrollment; the service maps it here. The compatibility
+    # ``verified_purchase`` field is true only when commerce has a settled order.
+    verified_enrollment: bool = False
     verified_purchase: bool = False
     creator_response: Optional[str] = None
     creator_response_at: Optional[str] = None

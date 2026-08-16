@@ -71,8 +71,9 @@ async def api_create_review(
     summary="List reviews for a course",
     description=(
         "Paginated list of a course's reviews, newest first. Non-staff callers "
-        "see only visible reviews; organization staff also see reported and "
-        "removed ones. Reviewer email and internal ids are never returned."
+        "may read only public, published courses and see only visible reviews; "
+        "owning organization staff may also read hidden courses and moderated "
+        "reviews. Reviewer email and internal ids are never returned."
     ),
     responses={
         200: {"description": "One page of reviews.", "model": CourseReviewListResult},
@@ -98,7 +99,8 @@ async def api_list_reviews(
     summary="Get a course's rating summary",
     description=(
         "Average rating, total count and 1-5 star distribution across the "
-        "course's visible reviews. Aggregated in SQL."
+        "course's visible reviews. Public callers may read only public, published "
+        "courses; owning organization staff retain hidden-course access."
     ),
     responses={
         200: {"description": "Rating summary.", "model": RatingSummary},
@@ -109,8 +111,9 @@ async def api_get_rating_summary(
     request: Request,
     course_uuid: str,
     db_session: AsyncSession = Depends(get_db_session),
+    current_user: Union[PublicUser, AnonymousUser, APITokenUser] = Depends(get_current_user),
 ) -> RatingSummary:
-    return await get_rating_summary(request, course_uuid, db_session)
+    return await get_rating_summary(request, course_uuid, current_user, db_session)
 
 
 @router.put(
@@ -182,7 +185,11 @@ async def api_respond_to_review(
 @router.post(
     "/{review_uuid}/helpful",
     summary="Toggle a helpful vote on a review",
-    description="Toggle the calling user's helpful vote. One vote per user per review.",
+    description=(
+        "Toggle the calling user's helpful vote. Voting is platform-global across "
+        "organizations, but only visible reviews on public, published courses are "
+        "eligible. Hidden and unknown review UUIDs both return 404."
+    ),
     responses={
         200: {"description": "New vote state and helpful count."},
         403: {"description": "Not authenticated."},

@@ -27,6 +27,7 @@ from sqlalchemy import update as sql_update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from src.db.commerce.orders import Order, OrderStatus
 from src.db.courses.courses import Course
 from src.db.resource_authors import (
     ResourceAuthor,
@@ -47,7 +48,7 @@ from src.db.reviews.reviews import (
 from src.db.trail_runs import TrailRun
 from src.db.users import AnonymousUser, APITokenUser, PublicUser, User
 from src.security.auth import resolve_acting_user_id
-from src.security.org_auth import is_org_admin
+from src.security.org_auth import is_org_admin, is_org_member
 from src.security.rbac import authorization_verify_if_user_is_anon
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,14 @@ CurrentUser = Union[PublicUser, AnonymousUser, APITokenUser]
 _RESPONDER_AUTHORSHIPS = (
     ResourceAuthorshipEnum.CREATOR,
     ResourceAuthorshipEnum.MAINTAINER,
+)
+
+# These states all originate from a settled PAID order and still retain the
+# learner's entitlement. Fully refunded orders are deliberately excluded.
+_VERIFIED_PAID_ORDER_STATUSES = (
+    OrderStatus.PAID,
+    OrderStatus.REFUND_PENDING,
+    OrderStatus.PARTIALLY_REFUNDED,
 )
 
 
@@ -89,6 +98,101 @@ async def _get_review_or_404(review_uuid: str, db_session: AsyncSession) -> Cour
             status_code=status.HTTP_404_NOT_FOUND, detail="Review not found"
         )
     return review
+
+
+def _api_token_matches_org(current_user: CurrentUser, org_id: int) -> bool:
+    """Whether an org-scoped API token is bound to ``org_id``.
+
+    Review routes are UUID-keyed, so the global request boundary cannot infer an
+    organization from their path parameters. Session users are not org-bound;
+    their operation-specific membership/authorship checks still apply.
+    """
+    return not isinstance(current_user, APITokenUser) or current_user.org_id == org_id
+
+
+def _require_api_token_org(
+    current_user: CurrentUser, org_id: int, resource: str
+) -> None:
+    """Fail closed without confirming a cross-org UUID exists."""
+    if not _api_token_matches_org(current_user, org_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"{resource} not found"
+        )
+
+
+async def _get_course_for_review_read(
+    course_uuid: str,
+    current_user: CurrentUser,
+    db_session: AsyncSession,
+) -> tuple[Course, bool]:
+    """Return a readable course and whether the caller is owning-org staff.
+
+    Public review reads require both publication and the explicit public flag.
+    Owning organization staff retain authenticated access to hidden courses for
+    moderation. Everyone else receives the same 404 as an unknown course, so
+    draft/private course UUIDs cannot be used as an existence oracle.
+    """
+    course = await _get_course_or_404(course_uuid, db_session)
+    acting_user_id = resolve_acting_user_id(current_user)
+    token_is_in_course_org = _api_token_matches_org(current_user, course.org_id)
+    is_staff = (
+        bool(acting_user_id)
+        and token_is_in_course_org
+        and await is_org_admin(acting_user_id, course.org_id, db_session)
+    )
+    if is_staff or (course.public and course.published):
+        return course, bool(is_staff)
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="Course not found"
+    )
+
+
+async def _get_public_visible_review_or_404(
+    review_uuid: str, db_session: AsyncSession
+) -> CourseReview:
+    """Load only a review eligible for platform-global public interaction."""
+    review = (
+        await db_session.execute(
+            select(CourseReview)
+            .join(Course, Course.id == CourseReview.course_id)
+            .where(
+                CourseReview.review_uuid == review_uuid,
+                CourseReview.status == CourseReviewStatusEnum.VISIBLE,
+                Course.public == True,  # noqa: E712
+                Course.published == True,  # noqa: E712
+            )
+        )
+    ).scalars().first()
+    if not review:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Review not found"
+        )
+    return review
+
+
+async def _has_verified_paid_purchase(
+    user_id: int, course_id: int, db_session: AsyncSession
+) -> bool:
+    """Return whether commerce proves a settled, still-entitled purchase."""
+    order_id = (
+        await db_session.execute(
+            select(Order.id)
+            .join(
+                TrailRun,
+                (TrailRun.user_id == Order.user_id)
+                & (TrailRun.course_id == Order.course_id)
+                & (TrailRun.org_id == Order.org_id),
+            )
+            .where(
+                Order.user_id == user_id,
+                Order.course_id == course_id,
+                Order.status.in_(_VERIFIED_PAID_ORDER_STATUSES),  # type: ignore[attr-defined]
+                Order.paid_at.is_not(None),  # type: ignore[union-attr]
+                Order.total_minor > 0,
+            )
+        )
+    ).scalars().first()
+    return order_id is not None
 
 
 async def is_enrolled_in_course(
@@ -146,6 +250,7 @@ def _to_public(
     review: CourseReview,
     author: Optional[User] = None,
     voted_helpful: Optional[bool] = None,
+    verified_purchase: bool = False,
 ) -> CourseReviewReadPublic:
     """Project a review for public consumption.
 
@@ -157,7 +262,9 @@ def _to_public(
         rating=review.rating,
         body=review.body,
         status=review.status,
-        verified_purchase=review.verified_purchase,
+        # The legacy persisted field records TrailRun enrollment only.
+        verified_enrollment=review.verified_purchase,
+        verified_purchase=verified_purchase,
         creator_response=review.creator_response,
         creator_response_at=review.creator_response_at,
         helpful_count=review.helpful_count,
@@ -186,6 +293,7 @@ async def create_review(
     """
     user_id = await _require_not_anonymous(current_user)
     course = await _get_course_or_404(course_uuid, db_session)
+    _require_api_token_org(current_user, course.org_id, "Course")
 
     if review_payload.rating < 1 or review_payload.rating > 5:
         raise HTTPException(
@@ -194,8 +302,15 @@ async def create_review(
         )
 
     # SECURITY: enrollment is resolved from our own tables, never from the
-    # request body.
-    if not await is_enrolled_in_course(user_id, course.id, db_session):  # type: ignore[arg-type]
+    # request body. A foreign caller probing a hidden UUID gets the same 404 as
+    # an unknown course; owning staff retain a useful enrollment error.
+    enrolled = await is_enrolled_in_course(user_id, course.id, db_session)  # type: ignore[arg-type]
+    if not enrolled:
+        is_staff = await is_org_admin(user_id, course.org_id, db_session)
+        if not (course.public and course.published) and not is_staff:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Course not found"
+            )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You must be enrolled in this course to review it",
@@ -224,7 +339,8 @@ async def create_review(
         user_id=user_id,
         review_uuid=f"review_{uuid4()}",
         status=CourseReviewStatusEnum.VISIBLE,
-        # Enrollment was just verified above, so this is server-derived.
+        # Legacy column: enrollment was just verified above. Despite its old
+        # name this is not evidence of payment.
         verified_purchase=True,
         helpful_count=0,
         creation_date=now,
@@ -245,7 +361,8 @@ async def create_review(
     author = (
         await db_session.execute(select(User).where(User.id == user_id))
     ).scalars().first()
-    return _to_public(review, author)
+    paid = await _has_verified_paid_purchase(user_id, course.id, db_session)  # type: ignore[arg-type]
+    return _to_public(review, author, verified_purchase=paid)
 
 
 async def update_review(
@@ -258,6 +375,7 @@ async def update_review(
     """Update a review. Only the review's author may do this."""
     user_id = await _require_not_anonymous(current_user)
     review = await _get_review_or_404(review_uuid, db_session)
+    _require_api_token_org(current_user, review.org_id, "Review")
 
     # SECURITY: authorship is the only path to editing content. Staff moderate
     # via ``moderate_review``; they do not rewrite a learner's words.
@@ -285,7 +403,8 @@ async def update_review(
     author = (
         await db_session.execute(select(User).where(User.id == user_id))
     ).scalars().first()
-    return _to_public(review, author)
+    paid = await _has_verified_paid_purchase(user_id, review.course_id, db_session)
+    return _to_public(review, author, verified_purchase=paid)
 
 
 async def delete_review(
@@ -297,6 +416,7 @@ async def delete_review(
     """Delete a review. Allowed for the author or for org staff."""
     user_id = await _require_not_anonymous(current_user)
     review = await _get_review_or_404(review_uuid, db_session)
+    _require_api_token_org(current_user, review.org_id, "Review")
 
     is_author = review.user_id == user_id
     is_staff = await is_org_admin(user_id, review.org_id, db_session)
@@ -321,24 +441,47 @@ async def list_reviews_for_course(
 ) -> CourseReviewListResult:
     """List a course's reviews, newest first.
 
-    Non-staff callers only ever see ``status=visible`` rows. Staff (org
-    admin/maintainer) see every status so they can work the moderation queue.
+    Non-staff callers only ever see visible reviews of public, published courses.
+    Owning-org staff may read every moderation state on hidden courses. Paid
+    verification is joined into the page query, so projection remains N+1-free.
     """
     limit = min(max(limit, 1), 50)
     page = max(page, 1)
-    course = await _get_course_or_404(course_uuid, db_session)
+    course, is_staff = await _get_course_for_review_read(
+        course_uuid, current_user, db_session
+    )
 
     acting_user_id = resolve_acting_user_id(current_user)
     is_anon = isinstance(current_user, AnonymousUser) or not acting_user_id
-    is_staff = (
-        False
-        if is_anon
-        else await is_org_admin(acting_user_id, course.org_id, db_session)
-    )
 
+    # At most one row per paid user. Joining this projection avoids one commerce
+    # lookup per review while keeping the public DTO's compatibility field true
+    # only for settled, still-entitled orders.
+    paid_users = (
+        select(Order.user_id.label("user_id"))
+        .join(
+            TrailRun,
+            (TrailRun.user_id == Order.user_id)
+            & (TrailRun.course_id == Order.course_id)
+            & (TrailRun.org_id == Order.org_id),
+        )
+        .where(
+            Order.course_id == course.id,
+            Order.status.in_(_VERIFIED_PAID_ORDER_STATUSES),  # type: ignore[attr-defined]
+            Order.paid_at.is_not(None),  # type: ignore[union-attr]
+            Order.total_minor > 0,
+        )
+        .distinct()
+        .subquery()
+    )
     query = (
-        select(CourseReview, User)
+        select(
+            CourseReview,
+            User,
+            paid_users.c.user_id.is_not(None).label("verified_purchase"),
+        )
         .join(User, User.id == CourseReview.user_id)
+        .outerjoin(paid_users, paid_users.c.user_id == CourseReview.user_id)
         .where(CourseReview.course_id == course.id)
     )
     if not is_staff:
@@ -359,7 +502,7 @@ async def list_reviews_for_course(
     # can render toggle state without N+1 lookups.
     voted_ids: set[int] = set()
     if not is_anon:
-        review_ids = [review.id for review, _author in rows]
+        review_ids = [review.id for review, _author, _paid in rows]
         if review_ids:
             voted_ids = set(
                 (
@@ -378,8 +521,9 @@ async def list_reviews_for_course(
             review,
             author,
             voted_helpful=(None if is_anon else review.id in voted_ids),
+            verified_purchase=bool(paid),
         )
-        for review, author in rows
+        for review, author, paid in rows
     ]
 
     return CourseReviewListResult(
@@ -390,6 +534,7 @@ async def list_reviews_for_course(
 async def get_rating_summary(
     request: Request,
     course_uuid: str,
+    current_user: CurrentUser,
     db_session: AsyncSession,
 ) -> RatingSummary:
     """Average rating, total, and 1-5 distribution for a course.
@@ -397,7 +542,9 @@ async def get_rating_summary(
     Computed entirely in SQL with a single aggregate query — no review rows are
     loaded into Python. Only ``visible`` reviews count towards public numbers.
     """
-    course = await _get_course_or_404(course_uuid, db_session)
+    course, _is_staff = await _get_course_for_review_read(
+        course_uuid, current_user, db_session
+    )
 
     def _star(value: int):
         return func.sum(case((CourseReview.rating == value, 1), else_=0))
@@ -448,6 +595,7 @@ async def respond_to_review(
     """Attach the course creator's public response to a review."""
     user_id = await _require_not_anonymous(current_user)
     review = await _get_review_or_404(review_uuid, db_session)
+    _require_api_token_org(current_user, review.org_id, "Review")
 
     course = (
         await db_session.execute(select(Course).where(Course.id == review.course_id))
@@ -476,7 +624,10 @@ async def respond_to_review(
     author = (
         await db_session.execute(select(User).where(User.id == review.user_id))
     ).scalars().first()
-    return _to_public(review, author)
+    paid = await _has_verified_paid_purchase(
+        review.user_id, review.course_id, db_session
+    )
+    return _to_public(review, author, verified_purchase=paid)
 
 
 async def toggle_helpful_vote(
@@ -487,12 +638,14 @@ async def toggle_helpful_vote(
 ) -> dict:
     """Toggle the calling user's "helpful" vote on a review.
 
-    One vote per user per review is guaranteed by a unique constraint; this
-    function flips between voted and not-voted and keeps ``helpful_count`` in
-    step within the same transaction.
+    Voting is intentionally platform-global: any authenticated user may vote
+    regardless of organization membership. The review must nevertheless be
+    visible and belong to a public, published course; hidden UUIDs return the
+    same 404 as unknown reviews. One vote per user per review is guaranteed by a
+    unique constraint, and the denormalized count changes in the same transaction.
     """
     user_id = await _require_not_anonymous(current_user)
-    review = await _get_review_or_404(review_uuid, db_session)
+    review = await _get_public_visible_review_or_404(review_uuid, db_session)
 
     existing = (
         await db_session.execute(
@@ -561,8 +714,7 @@ async def report_review(
     """
     user_id = await _require_not_anonymous(current_user)
     review = await _get_review_or_404(review_uuid, db_session)
-
-    from src.security.org_auth import is_org_member
+    _require_api_token_org(current_user, review.org_id, "Review")
 
     if not await is_org_member(user_id, review.org_id, db_session):
         raise HTTPException(
@@ -590,6 +742,7 @@ async def moderate_review(
     """Set a review's moderation status. Org staff only."""
     user_id = await _require_not_anonymous(current_user)
     review = await _get_review_or_404(review_uuid, db_session)
+    _require_api_token_org(current_user, review.org_id, "Review")
 
     # SECURITY: moderation is staff-only; membership or authorship is not
     # enough to hide or restore someone else's review.
@@ -608,4 +761,7 @@ async def moderate_review(
     author = (
         await db_session.execute(select(User).where(User.id == review.user_id))
     ).scalars().first()
-    return _to_public(review, author)
+    paid = await _has_verified_paid_purchase(
+        review.user_id, review.course_id, db_session
+    )
+    return _to_public(review, author, verified_purchase=paid)
