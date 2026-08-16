@@ -14,11 +14,18 @@ from src.security.rbac.rbac import (
     authorization_verify_if_user_is_anon,
 )
 from src.security.rbac.constants import ADMIN_ROLE_ID
-from src.db.users import AnonymousUser, APITokenUser, InternalUser, PublicUser
+from src.db.users import (
+    AnonymousUser,
+    APITokenUser,
+    InternalUser,
+    PublicUser,
+    SuperadminAPITokenUser,
+)
 from src.db.user_organizations import UserOrganization
 from src.db.organizations import (
     Organization,
     OrganizationCreate,
+    OrganizationPublicationUpdate,
     OrganizationRead,
     OrganizationUpdate,
 )
@@ -464,6 +471,69 @@ async def update_org(
     org = OrganizationRead.model_validate(org)
 
     return org
+
+
+async def update_org_publication(
+    publication: OrganizationPublicationUpdate,
+    org_id: int,
+    current_user: PublicUser | AnonymousUser | APITokenUser | SuperadminAPITokenUser,
+    db_session: AsyncSession,
+) -> OrganizationRead:
+    """Apply the tenant's explicit marketplace-discovery consent."""
+    org = (await db_session.execute(
+        select(Organization).where(Organization.id == org_id)
+    )).scalars().first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    if isinstance(current_user, AnonymousUser):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if isinstance(current_user, APITokenUser):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API tokens cannot change organization marketplace consent",
+        )
+    if isinstance(current_user, SuperadminAPITokenUser):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superadmins cannot change tenant marketplace consent",
+        )
+
+    # Consent must come from this tenant. A platform superadmin is deliberately
+    # not allowed to opt a customer into (or manage) marketplace discovery.
+    from src.security.superadmin import is_user_superadmin
+
+    if await is_user_superadmin(current_user.id, db_session):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superadmins cannot change tenant marketplace consent",
+        )
+
+    membership = (await db_session.execute(
+        select(UserOrganization).where(
+            UserOrganization.user_id == current_user.id,
+            UserOrganization.org_id == org_id,
+            UserOrganization.role_id == ADMIN_ROLE_ID,
+        )
+    )).scalars().first()
+    if not membership:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an organization admin can change marketplace discovery",
+        )
+
+    org.explore = publication.explore
+    org.update_date = str(datetime.now())
+    db_session.add(org)
+    await db_session.commit()
+    await db_session.refresh(org)
+
+    # ORM commit hooks also invalidate this in production. Keep an explicit
+    # invalidation so opt-out remains immediate in runtimes without hooks.
+    from src.services.orgs.cache import invalidate_org_cache
+
+    invalidate_org_cache(org.slug)
+    return OrganizationRead.model_validate(org)
 
 
 async def update_org_with_config_no_auth(

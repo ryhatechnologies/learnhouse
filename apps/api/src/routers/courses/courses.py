@@ -13,16 +13,18 @@ from src.db.courses.course_updates import (
     CourseUpdateRead,
     CourseUpdateUpdate,
 )
-from src.db.users import PublicUser
+from src.db.users import APITokenUser, PublicUser, SuperadminAPITokenUser
 from src.db.courses.courses import (
     Course,
+    CourseAccessUpdate,
     CourseCreate,
+    CoursePublicationUpdate,
     CourseRead,
     CourseUpdate,
     FullCourseRead,
     ThumbnailType,
 )
-from src.security.auth import get_current_user
+from src.security.auth import get_authenticated_user, get_current_user
 from src.security.features_utils.dependencies import require_courses_feature
 from src.security.rbac import check_resource_access, AccessAction
 from src.services.courses.courses import (
@@ -33,6 +35,8 @@ from src.services.courses.courses import (
     get_courses_orgslug,
     get_courses_count_orgslug,
     update_course,
+    update_course_access,
+    update_course_publication,
     delete_course,
     update_course_thumbnail,
     search_courses,
@@ -300,7 +304,7 @@ async def api_create_course(
     org_id: int,
     name: str = Form(),
     description: str = Form(),
-    public: bool = Form(),
+    public: bool = Form(default=False),
     learnings: str = Form(None),
     tags: str = Form(None),
     about: str = Form(),
@@ -585,6 +589,48 @@ async def api_update_course(
     """
     return await update_course(
         request, course_object, course_uuid, current_user, db_session
+    )
+
+
+@router.put(
+    "/{course_uuid}/access",
+    response_model=CourseRead,
+    summary="Set anonymous course access",
+    description=(
+        "Set whether course curriculum is anonymously and freely accessible. "
+        "This does not publish the course or opt its organization into discovery."
+    ),
+)
+async def api_update_course_access(
+    request: Request,
+    access: CourseAccessUpdate,
+    course_uuid: str,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | APITokenUser | SuperadminAPITokenUser = Depends(get_authenticated_user),
+) -> CourseRead:
+    return await update_course_access(
+        request, access, course_uuid, current_user, db_session
+    )
+
+
+@router.put(
+    "/{course_uuid}/publication",
+    response_model=CourseRead,
+    summary="Publish or unpublish a course",
+    description=(
+        "Release or withdraw a course. This does not change anonymous access or "
+        "organization marketplace-discovery consent."
+    ),
+)
+async def api_update_course_publication(
+    request: Request,
+    publication: CoursePublicationUpdate,
+    course_uuid: str,
+    db_session: AsyncSession = Depends(get_db_session),
+    current_user: PublicUser | APITokenUser | SuperadminAPITokenUser = Depends(get_authenticated_user),
+) -> CourseRead:
+    return await update_course_publication(
+        request, publication, course_uuid, current_user, db_session
     )
 
 

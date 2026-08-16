@@ -23,6 +23,18 @@ export async function updateOrganization(
   return res
 }
 
+export async function updateOrganizationPublication(
+  org_id: string,
+  explore: boolean,
+  access_token: string
+) {
+  const result: any = await fetch(
+    `${getAPIUrl()}orgs/${org_id}/publication`,
+    RequestBodyWithAuthHeader('PUT', { explore }, null, access_token)
+  )
+  return errorHandling(result)
+}
+
 export async function uploadOrganizationLogo(
   org_id: string,
   logo_file: any,

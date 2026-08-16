@@ -1,5 +1,5 @@
-from typing import List, Optional, TYPE_CHECKING
-from pydantic import BaseModel
+from typing import List, Literal, Optional, TYPE_CHECKING
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import JSON, Column
 from sqlmodel import Field, SQLModel
 from src.db.roles import RoleRead
@@ -42,6 +42,8 @@ class OrganizationWithConfig(BaseModel):
 
 
 class OrganizationUpdate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: Optional[str] = None
     description: Optional[str] = None
     about: Optional[str] = None
@@ -56,7 +58,15 @@ class OrganizationUpdate(SQLModel):
     email: Optional[str] = None
 
 class OrganizationCreate(OrganizationBase):
-    pass
+    # Marketplace discovery is tenant consent and may only be changed through
+    # the dedicated authenticated publication endpoint after creation.
+    explore: Literal[False] = False
+
+
+class OrganizationPublicationUpdate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
+    explore: bool
 
 
 class OrganizationRead(OrganizationBase):

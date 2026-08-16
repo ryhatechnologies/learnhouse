@@ -14,10 +14,19 @@ from src.security.features_utils.usage import (
     increase_feature_usage,
 )
 from src.db.resource_authors import ResourceAuthor, ResourceAuthorshipEnum, ResourceAuthorshipStatusEnum
-from src.db.users import PublicUser, AnonymousUser, User, UserRead, APITokenUser
+from src.db.users import (
+    AnonymousUser,
+    APITokenUser,
+    PublicUser,
+    SuperadminAPITokenUser,
+    User,
+    UserRead,
+)
 from src.db.courses.courses import (
     Course,
+    CourseAccessUpdate,
     CourseCreate,
+    CoursePublicationUpdate,
     CourseRead,
     CourseUpdate,
     FullCourseRead,
@@ -840,10 +849,8 @@ async def update_course(
     """
     Update a course
     
-    SECURITY NOTES:
-    - Requires course ownership (CREATOR, MAINTAINER) or admin role
-    - Sensitive fields (public, open_to_contributors) require additional validation
-    - Cannot change course access settings without proper permissions
+    Publication and anonymous-access state are intentionally absent from
+    CourseUpdate. They are changed only by the dedicated commands below.
     """
     statement = select(Course).where(Course.course_uuid == course_uuid)
     course = (await db_session.execute(statement)).scalars().first()
@@ -857,12 +864,8 @@ async def update_course(
     # SECURITY: Require course ownership or admin role for updating courses
     await check_resource_access(request, db_session, current_user, course.course_uuid, AccessAction.UPDATE)
 
-    # SECURITY: Additional checks for sensitive access control fields
+    # Contributor enrollment remains a sensitive generic-course setting.
     sensitive_fields_updated = []
-    
-    # Check if sensitive fields are being updated
-    if course_object.public is not None:
-        sensitive_fields_updated.append("public")
     if course_object.open_to_contributors is not None:
         sensitive_fields_updated.append("open_to_contributors")
     
@@ -901,9 +904,6 @@ async def update_course(
                 detail=f"You must be the course owner (CREATOR or MAINTAINER) or have admin role to change access settings: {', '.join(sensitive_fields_updated)}",
             )
 
-    # Track published state before update for webhook
-    old_published = course.published
-
     # Update only the fields that were passed in
     for var, value in vars(course_object).items():
         if value is not None:
@@ -915,18 +915,6 @@ async def update_course(
     db_session.add(course)
     await db_session.commit()
     await db_session.refresh(course)
-
-    # Dispatch webhook if published state changed
-    if course_object.published is not None and course.published != old_published:
-        await dispatch_webhooks(
-            event_name="course_published",
-            org_id=course.org_id,
-            data={
-                "course_uuid": course.course_uuid,
-                "name": course.name,
-                "published": course.published,
-            },
-        )
 
     # Get course authors with their roles
     authors_statement = (
@@ -954,6 +942,138 @@ async def update_course(
     course = CourseRead(**course.model_dump(), authors=authors)
 
     return course
+
+
+async def _authorize_course_publication_change(
+    request: Request,
+    course: Course,
+    current_user: PublicUser | AnonymousUser | APITokenUser | SuperadminAPITokenUser,
+    db_session: AsyncSession,
+) -> None:
+    if isinstance(current_user, AnonymousUser):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if isinstance(current_user, SuperadminAPITokenUser):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superadmins cannot change tenant course publication settings",
+        )
+
+    await check_resource_access(
+        request, db_session, current_user, course.course_uuid, AccessAction.UPDATE
+    )
+    acting_user_id = resolve_acting_user_id(current_user)
+
+    # Publication is tenant-owned state, not a platform-superadmin opt-in path.
+    if await is_user_superadmin(acting_user_id, db_session):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superadmins cannot change tenant course publication settings",
+        )
+
+    authorship = (await db_session.execute(
+        select(ResourceAuthor).where(
+            ResourceAuthor.resource_uuid == course.course_uuid,
+            ResourceAuthor.user_id == acting_user_id,
+            ResourceAuthor.authorship.in_((
+                ResourceAuthorshipEnum.CREATOR,
+                ResourceAuthorshipEnum.MAINTAINER,
+            )),
+            ResourceAuthor.authorship_status == ResourceAuthorshipStatusEnum.ACTIVE,
+        )
+    )).scalars().first()
+    org_admin = (await db_session.execute(
+        select(UserOrganization).where(
+            UserOrganization.user_id == acting_user_id,
+            UserOrganization.org_id == course.org_id,
+            UserOrganization.role_id == 1,
+        )
+    )).scalars().first()
+    if not (authorship or org_admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Only an active course creator or maintainer, or an organization "
+                "admin, can change course publication settings"
+            ),
+        )
+
+
+async def _publication_course_read(
+    course: Course, db_session: AsyncSession
+) -> CourseRead:
+    author_results = (await db_session.execute(
+        select(ResourceAuthor, User)
+        .join(User, ResourceAuthor.user_id == User.id)  # type: ignore
+        .where(ResourceAuthor.resource_uuid == course.course_uuid)
+        .order_by(ResourceAuthor.id.asc())  # type: ignore
+    )).all()
+    authors = [
+        AuthorWithRole(
+            user=UserRead.model_validate(user),
+            authorship=author.authorship,
+            authorship_status=author.authorship_status,
+            creation_date=author.creation_date,
+            update_date=author.update_date,
+        )
+        for author, user in author_results
+    ]
+    return CourseRead(**course.model_dump(), authors=authors)
+
+
+async def update_course_access(
+    request: Request,
+    access: CourseAccessUpdate,
+    course_uuid: str,
+    current_user: PublicUser | AnonymousUser | APITokenUser | SuperadminAPITokenUser,
+    db_session: AsyncSession,
+) -> CourseRead:
+    course = (await db_session.execute(
+        select(Course).where(Course.course_uuid == course_uuid)
+    )).scalars().first()
+    if not course:
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    await _authorize_course_publication_change(request, course, current_user, db_session)
+    course.public = access.public
+    course.update_date = str(datetime.now())
+    db_session.add(course)
+    await db_session.commit()
+    await db_session.refresh(course)
+    return await _publication_course_read(course, db_session)
+
+
+async def update_course_publication(
+    request: Request,
+    publication: CoursePublicationUpdate,
+    course_uuid: str,
+    current_user: PublicUser | AnonymousUser | APITokenUser | SuperadminAPITokenUser,
+    db_session: AsyncSession,
+) -> CourseRead:
+    course = (await db_session.execute(
+        select(Course).where(Course.course_uuid == course_uuid)
+    )).scalars().first()
+    if not course:
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    await _authorize_course_publication_change(request, course, current_user, db_session)
+    changed = course.published != publication.published
+    course.published = publication.published
+    course.update_date = str(datetime.now())
+    db_session.add(course)
+    await db_session.commit()
+    await db_session.refresh(course)
+
+    if changed:
+        await dispatch_webhooks(
+            event_name="course_published",
+            org_id=course.org_id,
+            data={
+                "course_uuid": course.course_uuid,
+                "name": course.name,
+                "published": course.published,
+            },
+        )
+    return await _publication_course_read(course, db_session)
 
 
 async def delete_course(

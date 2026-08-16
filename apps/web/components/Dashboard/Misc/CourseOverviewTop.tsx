@@ -12,7 +12,7 @@ import EmptyThumbnailImage from '../../../public/empty_thumbnail.png'
 import { BookCopy, BrainCircuit, Eye, Globe, GlobeLock, Loader2, Check } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@components/ui/tooltip'
 import { useTranslation } from 'react-i18next'
-import { updateCourse } from '@services/courses/courses'
+import { updateCoursePublication } from '@services/courses/courses'
 import { getAPIUrl } from '@services/config/config'
 import { useLHSession } from '@components/Contexts/LHSessionContext'
 import { revalidateTags } from '@services/utils/ts/requests'
@@ -21,6 +21,7 @@ import { queryKeys } from '@/lib/query/keys'
 import toast from 'react-hot-toast'
 import { useState, useCallback } from 'react'
 import { useLHAnalytics, AnalyticsEvent } from '@services/analytics'
+import ConfirmationModal from '@components/Objects/StyledElements/ConfirmationModal/ConfirmationModal'
 
 export function CourseOverviewTop({
   params,
@@ -86,21 +87,22 @@ export function CourseOverviewTop({
       : t('dashboard.courses.unpublishing')
     const toastId = toast.loading(toastMessage)
 
-    // Optimistically update local state
-    const previousState = { ...courseStructure }
-    dispatchCourse({
-      type: 'mergePendingChanges',
-      payload: { published: newPublishedStatus }
-    })
-
     try {
-      await updateCourse(
+      await updateCoursePublication(
         courseStructure.course_uuid,
-        { published: newPublishedStatus },
+        newPublishedStatus,
         session.data?.tokens?.access_token
       )
 
-      // Invalidate course meta cache so other components see the update
+      // This command is already persisted; update local structure without
+      // adding publication state to the generic pending-save queue.
+      dispatchCourse({
+        type: 'syncFromServer',
+        payload: {
+          data: { ...courseStructure, published: newPublishedStatus },
+          timestamp: Date.now(),
+        },
+      })
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.meta(params.courseuuid) })
 
       // Revalidate server-side cache
@@ -115,12 +117,6 @@ export function CourseOverviewTop({
           : t('dashboard.courses.unpublished_success')
       )
     } catch (_error) {
-      // Rollback on error
-      dispatchCourse({
-        type: 'mergePendingChanges',
-        payload: { published: previousState.published }
-      })
-
       toast.dismiss(toastId)
       toast.error(t('dashboard.courses.publish_error'))
     } finally {
@@ -186,44 +182,61 @@ export function CourseOverviewTop({
         <div className="flex items-center self-center rounded-lg shadow-sm shadow-neutral-300/40 ring-1 ring-neutral-200/60 overflow-hidden shrink-0">
           <SaveState orgslug={params.orgslug} />
           <div className="w-px self-stretch bg-neutral-200/80" />
-          <button
-            onClick={togglePublishStatus}
-            disabled={isPublishing}
-            aria-label={isPublished ? 'Unpublish course' : 'Publish course'}
-            title={isPublished ? 'Click to unpublish' : 'Click to publish'}
-            className={`group px-2.5 sm:px-3.5 py-2 text-sm font-semibold flex items-center space-x-1.5 transition-colors ${
-              isPublished
-                ? 'bg-green-50/70 text-green-700 hover:bg-green-100/70'
-                : 'bg-yellow-50/70 text-yellow-700 hover:bg-yellow-100/70'
-            } ${isPublishing ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
-          >
-            {isPublishing ? (
-              <Loader2 className="w-4 h-4 animate-spin flex-none" />
-            ) : isPublished ? (
-              <Globe className="w-4 h-4 flex-none" />
-            ) : (
-              <GlobeLock className="w-4 h-4 flex-none" />
-            )}
-            <span className="hidden sm:inline">
-              {isPublishing
-                ? t('dashboard.courses.processing')
-                : isPublished
-                  ? t('dashboard.courses.published')
-                  : t('dashboard.courses.unpublished')
-              }
-            </span>
-            {!isPublishing && (
-              <span className={`hidden sm:inline-flex overflow-hidden max-w-0 group-hover:max-w-[150px] opacity-0 group-hover:opacity-100 transition-all duration-300 ease-in-out`}>
-                <span className={`px-1.5 py-0.5 text-[10px] font-semibold rounded whitespace-nowrap ${
+          <ConfirmationModal
+            dialogTitle={isPublished
+              ? t('dashboard.courses.release.unpublish_title', { defaultValue: 'Unpublish this course?' })
+              : t('dashboard.courses.release.publish_title', { defaultValue: 'Publish this course?' })}
+            confirmationMessage={isPublished
+              ? t('dashboard.courses.release.unpublish_message', { defaultValue: 'This withdraws the course. It does not change whether the curriculum is Public or the organization is opted into marketplace discovery.' })
+              : t('dashboard.courses.release.publish_message', { defaultValue: 'Published releases the course. Global discovery still requires the organization to opt in and this course to be Public for anonymous, free access.' })}
+            confirmationButtonText={isPublished
+              ? t('dashboard.courses.release.unpublish', { defaultValue: 'Unpublish course' })
+              : t('dashboard.courses.release.publish', { defaultValue: 'Publish course' })}
+            pendingButtonText={t('dashboard.courses.processing')}
+            functionToExecute={togglePublishStatus}
+            status={isPublished ? 'warning' : 'info'}
+            dialogTrigger={
+              <button
+                type="button"
+                disabled={isPublishing}
+                aria-label={isPublished ? 'Unpublish course' : 'Publish course'}
+                title={isPublished
+                  ? 'Published releases the course. Click to unpublish.'
+                  : 'Publish releases the course; Public access is configured separately.'}
+                className={`group px-2.5 sm:px-3.5 py-2 text-sm font-semibold flex items-center space-x-1.5 transition-colors ${
                   isPublished
-                    ? 'bg-green-200/80 text-green-800'
-                    : 'bg-yellow-200/80 text-yellow-800'
-                }`}>
-                  {isPublished ? t('dashboard.courses.click_to_unpublish') : t('dashboard.courses.click_to_publish')}
+                    ? 'bg-green-50/70 text-green-700 hover:bg-green-100/70'
+                    : 'bg-yellow-50/70 text-yellow-700 hover:bg-yellow-100/70'
+                } ${isPublishing ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+              >
+                {isPublishing ? (
+                  <Loader2 className="w-4 h-4 animate-spin flex-none" />
+                ) : isPublished ? (
+                  <Globe className="w-4 h-4 flex-none" />
+                ) : (
+                  <GlobeLock className="w-4 h-4 flex-none" />
+                )}
+                <span className="hidden sm:inline">
+                  {isPublishing
+                    ? t('dashboard.courses.processing')
+                    : isPublished
+                      ? t('dashboard.courses.published')
+                      : t('dashboard.courses.unpublished')}
                 </span>
-              </span>
-            )}
-          </button>
+                {!isPublishing && (
+                  <span className="hidden sm:inline-flex overflow-hidden max-w-0 group-hover:max-w-[150px] opacity-0 group-hover:opacity-100 transition-all duration-300 ease-in-out">
+                    <span className={`px-1.5 py-0.5 text-[10px] font-semibold rounded whitespace-nowrap ${
+                      isPublished
+                        ? 'bg-green-200/80 text-green-800'
+                        : 'bg-yellow-200/80 text-yellow-800'
+                    }`}>
+                      {isPublished ? t('dashboard.courses.click_to_unpublish') : t('dashboard.courses.click_to_publish')}
+                    </span>
+                  </span>
+                )}
+              </button>
+            }
+          />
           {isAIEnabled && (
             <>
               <div className="w-px self-stretch bg-neutral-200/80" />

@@ -14,7 +14,9 @@ from sqlmodel import select
 
 from src.db.courses.courses import (
     Course,
+    CourseAccessUpdate,
     CourseCreate,
+    CoursePublicationUpdate,
     CourseRead,
     CourseUpdate,
     FullCourseRead,
@@ -45,6 +47,8 @@ from src.services.courses.courses import (
     get_user_courses,
     search_courses,
     update_course,
+    update_course_access,
+    update_course_publication,
     update_course_thumbnail,
 )
 
@@ -739,24 +743,14 @@ class TestCourseMutationsAndRights:
         ):
             updated = await update_course(
                 mock_request,
-                CourseUpdate(name="Updated Course", published=False),
+                CourseUpdate(name="Updated Course"),
                 course.course_uuid,
                 admin_user,
                 db,
             )
 
-            with pytest.raises(HTTPException) as forbidden_exc:
-                await update_course(
-                    mock_request,
-                    CourseUpdate(public=False),
-                    course.course_uuid,
-                    regular_user,
-                    db,
-                )
-
         assert thumbnail_updated.thumbnail_video == "video.mp4"
         assert updated.name == "Updated Course"
-        assert forbidden_exc.value.status_code == 403
 
     @pytest.mark.asyncio
     async def test_update_course_open_to_contributors_owner_path(
@@ -849,9 +843,9 @@ class TestCourseMutationsAndRights:
             "src.services.courses.courses.dispatch_webhooks",
             new_callable=AsyncMock,
         ) as mock_webhooks:
-            updated = await update_course(
+            updated = await update_course_publication(
                 mock_request,
-                CourseUpdate(published=True),
+                CoursePublicationUpdate(published=True),
                 course.course_uuid,
                 admin_user,
                 db,
